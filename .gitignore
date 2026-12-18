@@ -1,0 +1,65 @@
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.python-version
+.venv/
+venv/
+ENV/
+build/
+dist/
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Python tooling
+.ruff_cache/
+.mypy_cache/
+.dmypy.json
+
+# Next.js
+node_modules/
+.next/
+out/
+.turbo/
+
+# Build outputs
+*.log
+logs/
+tmp/
+temp/
+
+# IDE and editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Operating system
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Generated data
+data/processed/
+data/exports/
+*.db
+*.sqlite
+*.sqlite3
+
+# Jupyter
+.ipynb_checkpoints/
