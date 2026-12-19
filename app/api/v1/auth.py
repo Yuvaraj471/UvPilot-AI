@@ -1,3 +1,5 @@
+import smtplib
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import jwt
@@ -9,9 +11,13 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.jwt import decode_access_token
+from app.models.email_verification_token import EmailVerificationToken
 from app.models.user import User
 from app.schemas.auth import (
+    EmailVerificationRequest,
     GoogleSignInRequest,
+    RegistrationResponse,
+    ResendVerificationRequest,
     TokenResponse,
     UserLogin,
     UserRegister,
@@ -22,25 +28,32 @@ from app.services.auth_service import (
     authenticate_user,
     register_user,
 )
+from app.services.email_service import send_verification_email
+from app.services.email_verification_service import (
+    generate_verification_token,
+    verify_email_token,
+)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 bearer_scheme = HTTPBearer()
 
+RESEND_VERIFICATION_COOLDOWN_SECONDS = 60
+
 
 @router.post(
     "/register",
-    response_model=TokenResponse,
+    response_model=RegistrationResponse,
     status_code=status.HTTP_201_CREATED,
 )
 def register(
     user_data: UserRegister,
     db: Session = Depends(get_db),
 ):
-    """Register a new user using email and password."""
+    """Register a new user and send an email verification link."""
 
     try:
-        _, token = register_user(
+        user, verification_token = register_user(
             db,
             user_data.email,
             user_data.password,
@@ -51,7 +64,85 @@ def register(
             detail=str(exc),
         ) from exc
 
-    return TokenResponse(access_token=token)
+    try:
+        send_verification_email(user.email, verification_token)
+    except (smtplib.SMTPException, OSError, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Your account was created, but the verification email "
+                "could not be sent. Please try again later."
+            ),
+        ) from exc
+
+    return RegistrationResponse(
+        message="Registration successful. Please verify your email.",
+        email=user.email,
+        verification_required=True,
+    )
+
+
+@router.post("/resend-verification")
+def resend_verification_email(
+    request: ResendVerificationRequest,
+    db: Session = Depends(get_db),
+):
+    """Resend an email verification link without revealing account existence."""
+
+    generic_response = {
+        "message": ("If an eligible account exists, a verification email " "will be sent shortly.")
+    }
+
+    normalized_email = str(request.email).strip().lower()
+
+    user = db.scalar(select(User).where(User.email == normalized_email))
+
+    if not user or not user.is_active or user.is_email_verified:
+        return generic_response
+
+    existing_token = db.scalar(
+        select(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id)
+    )
+
+    if existing_token:
+        created_at = existing_token.created_at
+
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=UTC)
+
+        cooldown_end = created_at + timedelta(seconds=RESEND_VERIFICATION_COOLDOWN_SECONDS)
+
+        if datetime.now(UTC) < cooldown_end:
+            return generic_response
+
+    try:
+        verification_token = generate_verification_token(db, user)
+        send_verification_email(user.email, verification_token)
+    except (smtplib.SMTPException, OSError, RuntimeError):
+        return generic_response
+
+    return generic_response
+
+
+@router.post("/verify-email")
+def verify_email(
+    request: EmailVerificationRequest,
+    db: Session = Depends(get_db),
+):
+    """Verify a user's email address."""
+
+    try:
+        user = verify_email_token(db, request.token)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "message": "Email verified successfully. You can now sign in.",
+        "email": user.email,
+    }
 
 
 @router.post(

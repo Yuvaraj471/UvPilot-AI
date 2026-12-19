@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -5,12 +7,13 @@ from sqlalchemy.pool import StaticPool
 
 import app.services.auth_service as auth_service
 from app.core.database import Base
-from app.models import User
+from app.models import EmailVerificationToken, User
 from app.services.auth_service import (
     authenticate_google_user,
     authenticate_user,
     register_user,
 )
+from app.services.email_verification_service import verify_email_token
 
 TEST_DATABASE_URL = "sqlite://"
 
@@ -63,7 +66,13 @@ def test_register_duplicate_email(db):
 
 
 def test_authenticate_user_success(db):
-    register_user(db, "login@example.com", "StrongPass123!")
+    _, verification_token = register_user(
+        db,
+        "login@example.com",
+        "StrongPass123!",
+    )
+
+    verify_email_token(db, verification_token)
 
     user, token = authenticate_user(
         db,
@@ -72,7 +81,19 @@ def test_authenticate_user_success(db):
     )
 
     assert user.email == "login@example.com"
+    assert user.is_email_verified is True
     assert token
+
+
+def test_authenticate_unverified_user(db):
+    register_user(db, "unverified@example.com", "StrongPass123!")
+
+    with pytest.raises(ValueError, match="verify your email"):
+        authenticate_user(
+            db,
+            "unverified@example.com",
+            "StrongPass123!",
+        )
 
 
 def test_authenticate_user_wrong_password(db):
@@ -159,3 +180,28 @@ def test_google_does_not_merge_existing_password_account(db, monkeypatch):
 
     assert user is not None
     assert user.google_sub is None
+
+
+def test_verify_email_invalid_token(db):
+    with pytest.raises(ValueError, match="Invalid or expired"):
+        verify_email_token(db, "invalid-token")
+
+
+def test_verify_email_expired_token(db):
+    user, token = register_user(
+        db,
+        "expired@example.com",
+        "StrongPass123!",
+    )
+
+    verification_record = db.scalar(
+        select(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id)
+    )
+
+    verification_record.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    db.commit()
+
+    with pytest.raises(ValueError, match="Invalid or expired"):
+        verify_email_token(db, token)
+
+    assert user.is_email_verified is False

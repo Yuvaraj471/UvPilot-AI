@@ -39,3 +39,19 @@ class UserResponse(BaseModel):
     email: EmailStr
     is_email_verified: bool
     is_active: bool
+
+
+class RegistrationResponse(BaseModel):
+    message: str
+    email: EmailStr
+    verification_required: bool = True
+
+
+class EmailVerificationRequest(BaseModel):
+    token: str = Field(min_length=1)
+
+
+class ResendVerificationRequest(BaseModel):
+    """Validate an email verification resend request."""
+
+    email: EmailStr

@@ -40,6 +40,15 @@ class Settings(BaseSettings):
     # Google Authentication
     GOOGLE_CLIENT_ID: str | None = None
 
+    # Email / SMTP
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = Field(default=587, ge=1, le=65535)
+    SMTP_USERNAME: str | None = None
+    SMTP_PASSWORD: SecretStr | None = None
+    SMTP_FROM_EMAIL: str | None = None
+    SMTP_FROM_NAME: str = "UvPilot-AI"
+    SMTP_USE_TLS: bool = True
+
     # Security
     SECRET_KEY: SecretStr
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, ge=1)

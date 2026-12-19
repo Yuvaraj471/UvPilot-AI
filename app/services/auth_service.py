@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.jwt import create_access_token
 from app.core.security import hash_password, verify_password
 from app.models.user import User
+from app.services.email_verification_service import generate_verification_token
 from app.services.google_auth_service import verify_google_id_token
 
 
@@ -36,7 +37,9 @@ def register_user(
         db.rollback()
         raise ValueError("An account with this email already exists.") from exc
 
-    return user, create_access_token(user.id)
+    verification_token = generate_verification_token(db, user)
+
+    return user, verification_token
 
 
 def authenticate_user(
@@ -58,6 +61,9 @@ def authenticate_user(
 
     if not user.is_active:
         raise ValueError("This account is inactive.")
+
+    if not user.is_email_verified:
+        raise ValueError("Please verify your email before signing in.")
 
     return user, create_access_token(user.id)
 
