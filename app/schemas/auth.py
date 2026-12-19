@@ -1,0 +1,41 @@
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+class UserRegister(BaseModel):
+    """Validate email/password registration data."""
+
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+
+
+class UserLogin(BaseModel):
+    """Validate email/password login data."""
+
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+
+class GoogleSignInRequest(BaseModel):
+    """Validate a Google Sign-In ID token request."""
+
+    id_token: str = Field(min_length=1)
+
+
+class TokenResponse(BaseModel):
+    """Represent an application authentication response."""
+
+    access_token: str
+    token_type: str = "bearer"
+
+
+class UserResponse(BaseModel):
+    """Represent safe user information returned by the API."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    email: EmailStr
+    is_email_verified: bool
+    is_active: bool

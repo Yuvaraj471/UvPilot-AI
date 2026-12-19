@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: SecretStr
     GEMINI_MODEL: str = "gemini-2.5-flash"
 
+    # Google Authentication
+    GOOGLE_CLIENT_ID: str | None = None
+
     # Security
     SECRET_KEY: SecretStr
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, ge=1)
