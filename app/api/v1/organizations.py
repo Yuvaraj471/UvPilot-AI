@@ -1,10 +1,18 @@
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import (
+    get_current_organization_membership,
+    require_roles,
+)
+from app.api.v1.auth import get_current_user
 from app.core.database import get_db
+from app.models.organization_membership import OrganizationMembership
+from app.models.user import User
 from app.schemas.organization import (
     OrganizationCreate,
     OrganizationListResponse,
@@ -26,16 +34,17 @@ router = APIRouter(
 )
 def create_organization(
     organization_data: OrganizationCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Session = Depends(get_db),
 ):
-    """Register a new organization."""
+    """Create an organization and assign its creator as owner."""
 
     try:
-        organization = organization_service.create_organization(
+        return organization_service.create_organization_with_owner(
             db,
             organization_data,
+            current_user.id,
         )
-        return organization
 
     except IntegrityError as exc:
         db.rollback()
@@ -50,14 +59,16 @@ def create_organization(
     response_model=OrganizationListResponse,
 )
 def get_organizations(
+    current_user: Annotated[User, Depends(get_current_user)],
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
-    """Return a paginated list of active organizations."""
+    """Return organizations belonging to the authenticated user."""
 
     organizations, total = organization_service.list_organizations(
         db,
+        current_user.id,
         skip,
         limit,
     )
@@ -76,13 +87,23 @@ def get_organizations(
 )
 def get_organization(
     organization_id: UUID,
+    membership: Annotated[
+        OrganizationMembership,
+        Depends(get_current_organization_membership),
+    ],
     db: Session = Depends(get_db),
 ):
-    """Retrieve an active organization."""
+    """Retrieve an organization accessible to the authenticated member."""
+
+    if membership.organization_id != organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Organization not found.",
+        )
 
     organization = organization_service.get_organization(
         db,
-        organization_id,
+        membership.organization_id,
     )
 
     if organization is None:
@@ -101,13 +122,23 @@ def get_organization(
 def update_organization(
     organization_id: UUID,
     update_data: OrganizationUpdate,
+    membership: Annotated[
+        OrganizationMembership,
+        Depends(require_roles("owner", "admin")),
+    ],
     db: Session = Depends(get_db),
 ):
-    """Update an existing active organization."""
+    """Update an organization as an owner or administrator."""
+
+    if membership.organization_id != organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Organization not found.",
+        )
 
     organization = organization_service.get_organization(
         db,
-        organization_id,
+        membership.organization_id,
     )
 
     if organization is None:
@@ -145,13 +176,23 @@ def update_organization(
 )
 def delete_organization(
     organization_id: UUID,
+    membership: Annotated[
+        OrganizationMembership,
+        Depends(require_roles("owner")),
+    ],
     db: Session = Depends(get_db),
 ):
-    """Soft-delete an organization."""
+    """Soft-delete an organization as its owner."""
+
+    if membership.organization_id != organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Organization not found.",
+        )
 
     organization = organization_service.get_organization(
         db,
-        organization_id,
+        membership.organization_id,
     )
 
     if organization is None:

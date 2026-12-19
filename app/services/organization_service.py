@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.organization import Organization
+from app.models.organization_membership import OrganizationMembership
 from app.schemas.organization import OrganizationCreate, OrganizationUpdate
 
 
@@ -18,6 +19,36 @@ def create_organization(
     db.add(organization)
     db.commit()
     db.refresh(organization)
+
+    return organization
+
+
+def create_organization_with_owner(
+    db: Session,
+    organization_data: OrganizationCreate,
+    user_id: UUID,
+) -> Organization:
+    """Create an organization and assign its creator as owner atomically."""
+
+    organization = Organization(**organization_data.model_dump())
+
+    try:
+        db.add(organization)
+        db.flush()
+
+        membership = OrganizationMembership(
+            user_id=user_id,
+            organization_id=organization.id,
+            role="owner",
+        )
+
+        db.add(membership)
+        db.commit()
+        db.refresh(organization)
+
+    except Exception:
+        db.rollback()
+        raise
 
     return organization
 
@@ -38,22 +69,35 @@ def get_organization(
 
 def list_organizations(
     db: Session,
+    user_id: UUID,
     skip: int = 0,
     limit: int = 20,
 ) -> tuple[list[Organization], int]:
-    """Return active organizations with pagination."""
+    """Return active organizations belonging to the user's active memberships."""
 
-    filters = Organization.is_active.is_(True)
+    membership_filter = (
+        select(OrganizationMembership.organization_id)
+        .where(
+            OrganizationMembership.user_id == user_id,
+            OrganizationMembership.is_active.is_(True),
+        )
+        .scalar_subquery()
+    )
+
+    filters = (
+        Organization.is_active.is_(True),
+        Organization.id.in_(membership_filter),
+    )
 
     items_statement = (
         select(Organization)
-        .where(filters)
+        .where(*filters)
         .order_by(Organization.created_at.desc())
         .offset(skip)
         .limit(limit)
     )
 
-    count_statement = select(func.count()).select_from(Organization).where(filters)
+    count_statement = select(func.count()).select_from(Organization).where(*filters)
 
     items = list(db.scalars(items_statement).all())
     total = db.scalar(count_statement) or 0
