@@ -1,0 +1,52 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.api.v1.organizations import router as organizations_router
+from app.api.v1.routes import router as v1_router
+from app.core.config import settings
+from app.core.logging import get_logger, setup_logging
+
+setup_logging()
+logger = get_logger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Manage application startup and shutdown."""
+
+    logger.info("%s starting up", settings.APP_NAME)
+
+    yield
+
+    logger.info("%s shutting down", settings.APP_NAME)
+
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    description="AI-powered business operations platform for small retail businesses.",
+    version="0.1.0",
+    debug=settings.DEBUG,
+    openapi_url=f"{settings.API_V1_PREFIX}/openapi.json",
+    docs_url=f"{settings.API_V1_PREFIX}/docs",
+    redoc_url=f"{settings.API_V1_PREFIX}/redoc",
+    lifespan=lifespan,
+)
+
+app.include_router(v1_router, prefix=settings.API_V1_PREFIX)
+app.include_router(
+    organizations_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+
+@app.get("/", tags=["Root"])
+async def root():
+    """Return basic application information."""
+
+    return {
+        "application": settings.APP_NAME,
+        "version": app.version,
+        "message": "Welcome to UvPilot-AI API",
+        "docs": f"{settings.API_V1_PREFIX}/docs",
+    }
