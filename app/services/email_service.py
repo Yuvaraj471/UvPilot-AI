@@ -1,6 +1,7 @@
 import smtplib
 import ssl
 from email.message import EmailMessage
+from html import escape
 from urllib.parse import urlencode
 
 from app.core.config import settings
@@ -53,6 +54,82 @@ def send_verification_email(to_email: str, token: str) -> None:
         """,
         subtype="html",
     )
+
+    _send_email(message)
+
+
+def send_organization_invitation_email(
+    to_email: str,
+    token: str,
+    organization_name: str,
+    role: str,
+) -> None:
+    """Send an organization invitation email."""
+
+    if not all(
+        [
+            settings.SMTP_USERNAME,
+            settings.SMTP_PASSWORD,
+            settings.SMTP_FROM_EMAIL,
+        ]
+    ):
+        raise RuntimeError("Email SMTP configuration is incomplete.")
+
+    invitation_url = (
+        f"{settings.FRONTEND_URL.rstrip('/')}/accept-invitation?" f"{urlencode({'token': token})}"
+    )
+
+    safe_organization_name = escape(organization_name)
+    safe_role = escape(role)
+
+    message = EmailMessage()
+    message["Subject"] = f"Invitation to join {organization_name} on UvPilot-AI"
+    message["From"] = f"{settings.SMTP_FROM_NAME} <{settings.SMTP_FROM_EMAIL}>"
+    message["To"] = to_email
+
+    message.set_content(
+        f"You have been invited to join {organization_name} on UvPilot-AI.\n\n"
+        f"Your assigned role is: {role}.\n\n"
+        "Accept your invitation using the link below:\n\n"
+        f"{invitation_url}\n\n"
+        f"This invitation expires in {settings.INVITATION_EXPIRE_HOURS} hours.\n"
+        "If you were not expecting this invitation, you can ignore this email."
+    )
+
+    message.add_alternative(
+        f"""
+        <html>
+            <body>
+                <h2>You're invited to UvPilot-AI!</h2>
+                <p>
+                    You have been invited to join
+                    <strong>{safe_organization_name}</strong>.
+                </p>
+                <p>Your assigned role is: <strong>{safe_role}</strong>.</p>
+                <p>
+                    <a href="{invitation_url}">
+                        Accept Invitation
+                    </a>
+                </p>
+                <p>
+                    This invitation expires in
+                    {settings.INVITATION_EXPIRE_HOURS} hours.
+                </p>
+                <p>
+                    If you were not expecting this invitation,
+                    you can ignore this email.
+                </p>
+            </body>
+        </html>
+        """,
+        subtype="html",
+    )
+
+    _send_email(message)
+
+
+def _send_email(message: EmailMessage) -> None:
+    """Send an email through the configured SMTP server."""
 
     context = ssl.create_default_context()
 

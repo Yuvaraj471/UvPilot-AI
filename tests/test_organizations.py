@@ -7,6 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.api.v1.auth as auth_api
+import app.api.v1.organization_members as organization_members_api
 import app.models
 import app.services.auth_service as auth_service
 from app.core.database import Base, get_db
@@ -776,3 +777,831 @@ def test_invalid_organization_header(
     )
 
     assert response.status_code == 422
+
+
+def test_invite_organization_member_as_owner(
+    client,
+    monkeypatch,
+):
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "invitation-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "Invitation Store",
+        "invitation-store@example.com",
+    )
+
+    assert created.status_code == 201
+
+    organization_id = created.json()["id"]
+
+    captured_email = {}
+
+    def mock_send_invitation_email(
+        to_email,
+        token,
+        organization_name,
+        role,
+    ):
+        captured_email["to_email"] = to_email
+        captured_email["token"] = token
+        captured_email["organization_name"] = organization_name
+        captured_email["role"] = role
+
+    monkeypatch.setattr(
+        organization_members_api,
+        "send_organization_invitation_email",
+        mock_send_invitation_email,
+    )
+
+    response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "new-member@example.com",
+            "role": "staff",
+        },
+        headers=organization_headers(
+            owner_headers,
+            organization_id,
+        ),
+    )
+
+    assert response.status_code == 201, response.text
+
+    data = response.json()
+
+    assert data["email"] == "new-member@example.com"
+    assert data["role"] == "staff"
+    assert data["organization_id"] == organization_id
+    assert data["accepted_at"] is None
+    assert data["revoked_at"] is None
+
+    assert captured_email["to_email"] == "new-member@example.com"
+    assert captured_email["token"]
+    assert captured_email["organization_name"] == "Invitation Store"
+    assert captured_email["role"] == "staff"
+
+    # The raw invitation token must never appear in the API response.
+    assert captured_email["token"] not in response.text
+
+
+def test_admin_cannot_invite_another_admin(
+    client,
+    monkeypatch,
+    test_db,
+):
+    from app.models.user import User
+
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "admin-invitation-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "Admin Invitation Store",
+        "admin-invitation-store@example.com",
+    )
+
+    assert created.status_code == 201
+    organization_id = created.json()["id"]
+
+    admin_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "admin-inviter@example.com",
+    )
+
+    with test_db() as db:
+        admin_user = db.scalar(select(User).where(User.email == "admin-inviter@example.com"))
+
+        assert admin_user is not None
+
+        admin_membership = OrganizationMembership(
+            user_id=admin_user.id,
+            organization_id=UUID(organization_id),
+            role="admin",
+            is_active=True,
+        )
+
+        db.add(admin_membership)
+        db.commit()
+
+    response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "another-admin@example.com",
+            "role": "admin",
+        },
+        headers=organization_headers(
+            admin_headers,
+            organization_id,
+        ),
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == ("Administrators cannot invite other administrators.")
+
+
+def test_manager_cannot_invite_organization_member(
+    client,
+    monkeypatch,
+    test_db,
+):
+    from app.models.user import User
+
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "manager-invitation-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "Manager Invitation Store",
+        "manager-invitation-store@example.com",
+    )
+
+    assert created.status_code == 201
+    organization_id = created.json()["id"]
+
+    manager_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "manager-inviter@example.com",
+    )
+
+    with test_db() as db:
+        manager_user = db.scalar(select(User).where(User.email == "manager-inviter@example.com"))
+
+        assert manager_user is not None
+
+        db.add(
+            OrganizationMembership(
+                user_id=manager_user.id,
+                organization_id=UUID(organization_id),
+                role="manager",
+                is_active=True,
+            )
+        )
+        db.commit()
+
+    response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "new-staff@example.com",
+            "role": "staff",
+        },
+        headers=organization_headers(
+            manager_headers,
+            organization_id,
+        ),
+    )
+
+    assert response.status_code == 403
+
+
+def test_duplicate_pending_invitation_is_rejected(
+    client,
+    monkeypatch,
+):
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "duplicate-invitation-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "Duplicate Invitation Store",
+        "duplicate-invitation-store@example.com",
+    )
+
+    assert created.status_code == 201
+    organization_id = created.json()["id"]
+
+    monkeypatch.setattr(
+        organization_members_api,
+        "send_organization_invitation_email",
+        lambda **kwargs: None,
+    )
+
+    invitation_url = f"/api/v1/organizations/{organization_id}/members/invitations"
+
+    payload = {
+        "email": "duplicate-member@example.com",
+        "role": "staff",
+    }
+
+    headers = organization_headers(
+        owner_headers,
+        organization_id,
+    )
+
+    first_response = client.post(
+        invitation_url,
+        json=payload,
+        headers=headers,
+    )
+
+    assert first_response.status_code == 201, first_response.text
+
+    second_response = client.post(
+        invitation_url,
+        json=payload,
+        headers=headers,
+    )
+
+    assert second_response.status_code == 409
+
+
+def test_invitation_rejected_for_existing_active_member(
+    client,
+    monkeypatch,
+    test_db,
+):
+    from app.models.user import User
+
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "existing-member-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "Existing Member Store",
+        "existing-member-store@example.com",
+    )
+
+    assert created.status_code == 201
+    organization_id = created.json()["id"]
+
+    create_authenticated_user(
+        client,
+        monkeypatch,
+        "existing-member@example.com",
+    )
+
+    with test_db() as db:
+        member = db.scalar(select(User).where(User.email == "existing-member@example.com"))
+
+        assert member is not None
+
+        db.add(
+            OrganizationMembership(
+                user_id=member.id,
+                organization_id=UUID(organization_id),
+                role="staff",
+                is_active=True,
+            )
+        )
+        db.commit()
+
+    monkeypatch.setattr(
+        organization_members_api,
+        "send_organization_invitation_email",
+        lambda **kwargs: None,
+    )
+
+    response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "existing-member@example.com",
+            "role": "staff",
+        },
+        headers=organization_headers(
+            owner_headers,
+            organization_id,
+        ),
+    )
+
+    assert response.status_code == 409
+
+
+def test_invitation_rejected_for_inactive_organization(
+    client,
+    monkeypatch,
+    test_db,
+):
+    from app.models.organization import Organization
+
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "inactive-invitation-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "Inactive Invitation Store",
+        "inactive-invitation-store@example.com",
+    )
+
+    assert created.status_code == 201
+    organization_id = created.json()["id"]
+
+    with test_db() as db:
+        organization = db.get(
+            Organization,
+            UUID(organization_id),
+        )
+
+        assert organization is not None
+
+        organization.is_active = False
+        db.commit()
+
+    response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "inactive-member@example.com",
+            "role": "staff",
+        },
+        headers=organization_headers(
+            owner_headers,
+            organization_id,
+        ),
+    )
+
+    assert response.status_code == 403 or response.status_code == 404
+
+
+def test_staff_cannot_invite_organization_member(
+    client,
+    monkeypatch,
+    test_db,
+):
+    from app.models.user import User
+
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "staff-invitation-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "Staff Invitation Store",
+        "staff-invitation-store@example.com",
+    )
+
+    assert created.status_code == 201
+    organization_id = created.json()["id"]
+
+    staff_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "staff-inviter@example.com",
+    )
+
+    with test_db() as db:
+        staff_user = db.scalar(select(User).where(User.email == "staff-inviter@example.com"))
+
+        assert staff_user is not None
+
+        db.add(
+            OrganizationMembership(
+                user_id=staff_user.id,
+                organization_id=UUID(organization_id),
+                role="staff",
+                is_active=True,
+            )
+        )
+        db.commit()
+
+    response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "new-staff@example.com",
+            "role": "staff",
+        },
+        headers=organization_headers(
+            staff_headers,
+            organization_id,
+        ),
+    )
+
+    assert response.status_code == 403
+
+
+def test_invitation_requires_authentication(client):
+    response = client.post(
+        "/api/v1/organizations/" "00000000-0000-0000-0000-000000000001/" "members/invitations",
+        json={
+            "email": "unauthenticated@example.com",
+            "role": "staff",
+        },
+    )
+
+    assert response.status_code == 401
+
+
+def test_invitation_rejects_mismatched_organization_id(
+    client,
+    monkeypatch,
+):
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "mismatch-invitation-owner@example.com",
+    )
+
+    first_org = create_organization(
+        client,
+        owner_headers,
+        "First Invitation Store",
+        "first-invitation-store@example.com",
+    )
+
+    second_org = create_organization(
+        client,
+        owner_headers,
+        "Second Invitation Store",
+        "second-invitation-store@example.com",
+    )
+
+    assert first_org.status_code == 201
+    assert second_org.status_code == 201
+
+    first_organization_id = first_org.json()["id"]
+    second_organization_id = second_org.json()["id"]
+
+    response = client.post(
+        f"/api/v1/organizations/{second_organization_id}/members/invitations",
+        json={
+            "email": "mismatch-member@example.com",
+            "role": "staff",
+        },
+        headers=organization_headers(
+            owner_headers,
+            first_organization_id,
+        ),
+    )
+
+    assert response.status_code == 404
+
+
+def test_invitation_email_failure_returns_service_unavailable(
+    client,
+    monkeypatch,
+    test_db,
+):
+    from app.models.organization_invitation import OrganizationInvitation
+
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "smtp-failure-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "SMTP Failure Store",
+        "smtp-failure-store@example.com",
+    )
+
+    assert created.status_code == 201
+    organization_id = created.json()["id"]
+
+    def mock_send_failure(**kwargs):
+        raise RuntimeError("SMTP server unavailable")
+
+    monkeypatch.setattr(
+        organization_members_api,
+        "send_organization_invitation_email",
+        mock_send_failure,
+    )
+
+    response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "smtp-failure-member@example.com",
+            "role": "staff",
+        },
+        headers=organization_headers(
+            owner_headers,
+            organization_id,
+        ),
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == ("Unable to send the invitation email.")
+
+    with test_db() as db:
+        invitation = db.scalar(
+            select(OrganizationInvitation).where(
+                OrganizationInvitation.email == "smtp-failure-member@example.com",
+                OrganizationInvitation.organization_id == UUID(organization_id),
+            )
+        )
+
+        assert invitation is not None
+        assert invitation.revoked_at is not None
+        assert invitation.accepted_at is None
+
+
+def test_revoked_invitation_allows_new_invitation(
+    client,
+    monkeypatch,
+):
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "retry-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "Retry Invitation Store",
+        "retry-store@example.com",
+    )
+
+    organization_id = created.json()["id"]
+
+    def mock_send_failure(**kwargs):
+        raise RuntimeError("SMTP server unavailable")
+
+    monkeypatch.setattr(
+        organization_members_api,
+        "send_organization_invitation_email",
+        mock_send_failure,
+    )
+
+    failed_response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "retry-member@example.com",
+            "role": "staff",
+        },
+        headers=organization_headers(
+            owner_headers,
+            organization_id,
+        ),
+    )
+
+    assert failed_response.status_code == 503
+
+    def mock_send_success(**kwargs):
+        return None
+
+    monkeypatch.setattr(
+        organization_members_api,
+        "send_organization_invitation_email",
+        mock_send_success,
+    )
+
+    retry_response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "retry-member@example.com",
+            "role": "staff",
+        },
+        headers=organization_headers(
+            owner_headers,
+            organization_id,
+        ),
+    )
+
+    assert retry_response.status_code == 201
+    assert retry_response.json()["email"] == "retry-member@example.com"
+    assert retry_response.json()["revoked_at"] is None
+
+
+def test_invitation_email_is_normalized(
+    client,
+    monkeypatch,
+):
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "normalize-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "Email Normalization Store",
+        "normalize-store@example.com",
+    )
+
+    organization_id = created.json()["id"]
+
+    monkeypatch.setattr(
+        organization_members_api,
+        "send_organization_invitation_email",
+        lambda **kwargs: None,
+    )
+
+    response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "NewMember@Example.COM",
+            "role": "staff",
+        },
+        headers=organization_headers(
+            owner_headers,
+            organization_id,
+        ),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["email"] == "newmember@example.com"
+
+
+def test_invitation_cannot_assign_owner_role(
+    client,
+    monkeypatch,
+):
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "role-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "Role Validation Store",
+        "role-store@example.com",
+    )
+
+    organization_id = created.json()["id"]
+
+    response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "new-owner@example.com",
+            "role": "owner",
+        },
+        headers=organization_headers(
+            owner_headers,
+            organization_id,
+        ),
+    )
+
+    assert response.status_code == 422
+
+
+def test_invitation_uses_configured_expiry(
+    client,
+    monkeypatch,
+):
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.config import settings
+
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "expiry-owner@example.com",
+    )
+
+    created = create_organization(
+        client,
+        owner_headers,
+        "Expiry Test Store",
+        "expiry-store@example.com",
+    )
+
+    organization_id = created.json()["id"]
+
+    monkeypatch.setattr(
+        organization_members_api,
+        "send_organization_invitation_email",
+        lambda **kwargs: None,
+    )
+
+    before = datetime.now(UTC)
+
+    response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "expiry-member@example.com",
+            "role": "staff",
+        },
+        headers=organization_headers(
+            owner_headers,
+            organization_id,
+        ),
+    )
+
+    after = datetime.now(UTC)
+
+    assert response.status_code == 201
+
+    expires_at = datetime.fromisoformat(response.json()["expires_at"].replace("Z", "+00:00"))
+
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+
+    expected_min = before + timedelta(hours=settings.INVITATION_EXPIRE_HOURS)
+    expected_max = after + timedelta(hours=settings.INVITATION_EXPIRE_HOURS)
+
+    assert expected_min <= expires_at <= expected_max
+
+
+def test_accept_organization_invitation_success(
+    client,
+    monkeypatch,
+    test_db,
+):
+    from app.models.organization_invitation import OrganizationInvitation
+
+    owner_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "api-invitation-owner@example.com",
+    )
+
+    organization_response = create_organization(
+        client,
+        owner_headers,
+        "API Invitation Store",
+        "api-invitation-store@example.com",
+    )
+
+    assert organization_response.status_code == 201
+
+    organization_id = organization_response.json()["id"]
+
+    captured_email = {}
+
+    def mock_send_invitation_email(
+        to_email,
+        token,
+        organization_name,
+        role,
+    ):
+        captured_email["token"] = token
+        captured_email["to_email"] = to_email
+
+    monkeypatch.setattr(
+        organization_members_api,
+        "send_organization_invitation_email",
+        mock_send_invitation_email,
+    )
+
+    invitation_response = client.post(
+        f"/api/v1/organizations/{organization_id}/members/invitations",
+        json={
+            "email": "api-invited-member@example.com",
+            "role": "manager",
+        },
+        headers=organization_headers(owner_headers, organization_id),
+    )
+
+    print(
+        "INVITATION RESPONSE:",
+        invitation_response.status_code,
+        invitation_response.text,
+    )
+
+    assert invitation_response.status_code == 201
+    assert captured_email["token"]
+
+    invited_user_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "api-invited-member@example.com",
+    )
+
+    acceptance_response = client.post(
+        "/api/v1/organizations/invitations/accept",
+        json={"token": captured_email["token"]},
+        headers=invited_user_headers,
+    )
+
+    assert acceptance_response.status_code == 200
+
+    data = acceptance_response.json()
+
+    assert data["organization_id"] == organization_id
+    assert data["role"] == "manager"
+    assert data["is_active"] is True
+
+    with test_db() as db:
+        invitation = db.scalar(
+            select(OrganizationInvitation).where(
+                OrganizationInvitation.email == "api-invited-member@example.com",
+                OrganizationInvitation.organization_id == UUID(organization_id),
+            )
+        )
+
+        assert invitation is not None
+        assert invitation.accepted_at is not None
+        assert invitation.revoked_at is None

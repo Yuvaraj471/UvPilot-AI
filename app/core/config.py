@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     # Security
     SECRET_KEY: SecretStr
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, ge=1)
+    INVITATION_EXPIRE_HOURS: int = Field(default=72, ge=1)
     ALGORITHM: str = "HS256"
 
     # Logging

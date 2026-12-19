@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.v1.auth import router as auth_router
+from app.api.v1.organization_members import invitation_acceptance_router
+from app.api.v1.organization_members import router as organization_members_router
 from app.api.v1.organizations import router as organizations_router
 from app.api.v1.routes import router as v1_router
 from app.core.config import settings
@@ -35,10 +37,22 @@ app = FastAPI(
 )
 
 app.include_router(v1_router, prefix=settings.API_V1_PREFIX)
+
 app.include_router(
     organizations_router,
     prefix=settings.API_V1_PREFIX,
 )
+
+app.include_router(
+    organization_members_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    invitation_acceptance_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
 app.include_router(
     auth_router,
     prefix=settings.API_V1_PREFIX,
