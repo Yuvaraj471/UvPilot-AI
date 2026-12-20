@@ -59,6 +59,26 @@ class OrganizationMembership(Base):
         nullable=False,
     )
 
+    job_title: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+
+    department: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+
+    phone: Mapped[str | None] = mapped_column(
+        String(30),
+        nullable=True,
+    )
+
+    employment_type: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

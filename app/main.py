@@ -11,6 +11,7 @@ from app.api.v1.organizations import router as organizations_router
 from app.api.v1.projects import router as projects_router
 from app.api.v1.routes import router as v1_router
 from app.api.v1.tasks import router as tasks_router
+from app.api.v1.team import router as team_router
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging
 
@@ -44,6 +45,11 @@ app.include_router(v1_router, prefix=settings.API_V1_PREFIX)
 
 app.include_router(
     organizations_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    team_router,
     prefix=settings.API_V1_PREFIX,
 )
 
