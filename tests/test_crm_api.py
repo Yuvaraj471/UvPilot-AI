@@ -2,7 +2,7 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -24,6 +24,12 @@ def test_db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    @event.listens_for(engine, "connect")
+    def enable_foreign_keys(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
     TestingSessionLocal = sessionmaker(
         bind=engine,
@@ -927,7 +933,7 @@ def test_create_client_with_active_member_assignment(
 
     organization_id = organization["id"]
 
-    member_headers = create_authenticated_user(
+    create_authenticated_user(
         client,
         monkeypatch,
         "valid-assignment-member@example.com",

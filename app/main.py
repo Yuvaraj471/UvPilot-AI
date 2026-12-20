@@ -8,7 +8,9 @@ from app.api.v1.leads import router as leads_router
 from app.api.v1.organization_members import invitation_acceptance_router
 from app.api.v1.organization_members import router as organization_members_router
 from app.api.v1.organizations import router as organizations_router
+from app.api.v1.projects import router as projects_router
 from app.api.v1.routes import router as v1_router
+from app.api.v1.tasks import router as tasks_router
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging
 
@@ -67,6 +69,16 @@ app.include_router(
 
 app.include_router(
     leads_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    projects_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    tasks_router,
     prefix=settings.API_V1_PREFIX,
 )
 
