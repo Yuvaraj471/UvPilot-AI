@@ -5,6 +5,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     String,
     UniqueConstraint,
     func,
@@ -25,6 +26,11 @@ class OrganizationInvitation(Base):
             name="ck_organization_invitation_role",
         ),
         UniqueConstraint("token_hash"),
+        Index(
+            "ix_organization_invitation_org_email",
+            "organization_id",
+            "email",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
