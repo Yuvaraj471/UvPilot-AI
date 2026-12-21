@@ -1,0 +1,61 @@
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+AutomationExecutionStatus = Literal[
+    "pending",
+    "running",
+    "completed",
+    "failed",
+    "cancelled",
+    "awaiting_approval",
+]
+
+
+class AutomationExecutionCreate(BaseModel):
+    """Validate data when requesting an automation execution."""
+
+    workflow_id: UUID
+    trigger_event_id: str | None = Field(default=None, max_length=255)
+    input_data: dict = Field(default_factory=dict)
+
+    @field_validator("trigger_event_id")
+    @classmethod
+    def normalize_trigger_event_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+
+        value = value.strip()
+        return value or None
+
+
+class AutomationExecutionResponse(BaseModel):
+    """Represent an automation execution."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    workflow_id: UUID
+    status: AutomationExecutionStatus
+    trigger_event_id: str | None
+    input_data: dict
+    output_data: dict | None
+    error_message: str | None
+    requires_approval: bool
+    approved_by: UUID | None
+    approved_at: datetime | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    created_at: datetime
+
+
+class AutomationExecutionListResponse(BaseModel):
+    """Represent a paginated list of automation executions."""
+
+    items: list[AutomationExecutionResponse]
+    total: int
+    skip: int
+    limit: int
