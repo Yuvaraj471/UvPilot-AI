@@ -217,6 +217,43 @@ def update_invoice(
         raise
 
 
+def send_invoice(
+    db: Session,
+    organization_id: UUID,
+    invoice_id: UUID,
+) -> Invoice:
+    """Issue a draft invoice by changing its status to sent."""
+
+    statement = (
+        select(Invoice)
+        .where(
+            Invoice.id == invoice_id,
+            Invoice.organization_id == organization_id,
+        )
+        .with_for_update()
+    )
+
+    invoice = db.scalar(statement)
+
+    if invoice is None:
+        raise LookupError("Invoice not found.")
+
+    if invoice.status != "draft":
+        raise ValueError("Only draft invoices can be sent.")
+
+    try:
+        invoice.status = "sent"
+
+        db.commit()
+        db.refresh(invoice)
+
+        return invoice
+
+    except Exception:
+        db.rollback()
+        raise
+
+
 def get_invoice(
     db: Session,
     organization_id: UUID,

@@ -151,6 +151,42 @@ def get_invoice(
     return _build_invoice_response(db, invoice)
 
 
+@router.post(
+    "/{invoice_id}/send",
+    response_model=InvoiceResponse,
+)
+def send_invoice(
+    invoice_id: UUID,
+    membership: Annotated[
+        OrganizationMembership,
+        Depends(require_roles("owner", "admin", "manager")),
+    ],
+    db: DatabaseSession,
+):
+    """Issue a draft invoice belonging to the selected organization."""
+
+    try:
+        invoice = invoice_service.send_invoice(
+            db,
+            membership.organization_id,
+            invoice_id,
+        )
+
+        return _build_invoice_response(db, invoice)
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+
 @router.put(
     "/{invoice_id}",
     response_model=InvoiceResponse,
