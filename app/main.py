@@ -4,6 +4,7 @@ from fastapi import FastAPI
 
 from app.api.v1.auth import router as auth_router
 from app.api.v1.clients import router as clients_router
+from app.api.v1.invoices import router as invoices_router
 from app.api.v1.leads import router as leads_router
 from app.api.v1.organization_members import invitation_acceptance_router
 from app.api.v1.organization_members import router as organization_members_router
@@ -60,6 +61,11 @@ app.include_router(
 
 app.include_router(
     invitation_acceptance_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    invoices_router,
     prefix=settings.API_V1_PREFIX,
 )
 
