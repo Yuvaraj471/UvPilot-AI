@@ -9,7 +9,9 @@ from app.models.automation_execution import AutomationExecution
 from app.models.automation_execution_log import AutomationExecutionLog
 from app.models.automation_workflow import AutomationWorkflow
 from app.models.organization_membership import OrganizationMembership
-from app.schemas.automation_execution import AutomationExecutionCreate
+from app.schemas.automation_execution import (
+    AutomationExecutionCreate,
+)
 
 
 def _validate_active_member(
@@ -263,3 +265,43 @@ def create_automation_execution_log(
         raise
 
     return log
+
+
+def list_automation_execution_logs(
+    db: Session,
+    organization_id: UUID,
+    execution_id: UUID,
+    skip: int = 0,
+    limit: int = 20,
+) -> tuple[list[AutomationExecutionLog], int]:
+    """Retrieve paginated logs for an organization execution."""
+
+    execution = get_automation_execution(
+        db,
+        organization_id,
+        execution_id,
+    )
+
+    if execution is None:
+        raise LookupError("Automation execution not found.")
+
+    filters = [
+        AutomationExecutionLog.organization_id == organization_id,
+        AutomationExecutionLog.execution_id == execution_id,
+    ]
+
+    count_statement = select(func.count()).select_from(AutomationExecutionLog).where(*filters)
+
+    total = db.scalar(count_statement) or 0
+
+    items_statement = (
+        select(AutomationExecutionLog)
+        .where(*filters)
+        .order_by(AutomationExecutionLog.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+    )
+
+    items = list(db.scalars(items_statement).all())
+
+    return items, total

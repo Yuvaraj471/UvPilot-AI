@@ -13,6 +13,14 @@ AutomationExecutionStatus = Literal[
     "awaiting_approval",
 ]
 
+AutomationExecutionLogLevel = Literal[
+    "debug",
+    "info",
+    "warning",
+    "error",
+    "critical",
+]
+
 
 class AutomationExecutionCreate(BaseModel):
     """Validate data when requesting an automation execution."""
@@ -50,6 +58,30 @@ class AutomationExecutionResponse(BaseModel):
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime
+
+
+class AutomationExecutionLogResponse(BaseModel):
+    """Represent an automation execution log."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    execution_id: UUID
+    step_name: str
+    log_level: AutomationExecutionLogLevel
+    message: str
+    details: dict
+    created_at: datetime
+
+
+class AutomationExecutionLogListResponse(BaseModel):
+    """Represent a paginated list of execution logs."""
+
+    items: list[AutomationExecutionLogResponse]
+    total: int
+    skip: int
+    limit: int
 
 
 class AutomationExecutionListResponse(BaseModel):

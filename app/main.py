@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.v1.auth import router as auth_router
+from app.api.v1.automation_executions import router as automation_executions_router
 from app.api.v1.automations import router as automations_router
 from app.api.v1.clients import router as clients_router
 from app.api.v1.expenses import router as expenses_router
@@ -79,6 +80,11 @@ app.include_router(
 
 app.include_router(
     payments_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    automation_executions_router,
     prefix=settings.API_V1_PREFIX,
 )
 

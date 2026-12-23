@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
@@ -16,6 +18,7 @@ from app.services.automation_execution_service import (
     create_automation_execution,
     create_automation_execution_log,
     get_automation_execution,
+    list_automation_execution_logs,
     list_automation_executions,
     update_automation_execution_status,
 )
@@ -988,6 +991,73 @@ def test_create_automation_execution_log_rejects_another_organization(
             )
 
         assert db.query(AutomationExecutionLog).count() == 0
+
+    finally:
+        db.close()
+
+
+def test_list_automation_execution_logs_with_pagination(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(db, automation_context)
+
+        execution = _create_execution(
+            db,
+            automation_context,
+            workflow,
+        )
+
+        for index in range(3):
+            create_automation_execution_log(
+                db=db,
+                organization_id=automation_context["organization_id"],
+                execution_id=execution.id,
+                step_name=f"step_{index}",
+                message=f"Log message {index}",
+            )
+
+        logs, total = list_automation_execution_logs(
+            db=db,
+            organization_id=automation_context["organization_id"],
+            execution_id=execution.id,
+            skip=0,
+            limit=2,
+        )
+
+        assert total == 3
+        assert len(logs) == 2
+
+    finally:
+        db.close()
+
+
+def test_list_automation_execution_logs_rejects_another_organization(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(db, automation_context)
+
+        execution = _create_execution(
+            db,
+            automation_context,
+            workflow,
+        )
+
+        other_organization_id = uuid4()
+
+        with pytest.raises(LookupError, match="execution not found"):
+            list_automation_execution_logs(
+                db=db,
+                organization_id=other_organization_id,
+                execution_id=execution.id,
+            )
 
     finally:
         db.close()
