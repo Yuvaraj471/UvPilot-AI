@@ -35,7 +35,7 @@ class Settings(BaseSettings):
 
     # Gemini AI
     GEMINI_API_KEY: SecretStr
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 
     # Google Authentication
     GOOGLE_CLIENT_ID: str | None = None
