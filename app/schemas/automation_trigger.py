@@ -3,6 +3,16 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.business_event import BusinessEventType
+
+
+class EventTriggerConfig(BaseModel):
+    """Validate configuration for event-driven automation triggers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event: BusinessEventType
+
 
 class ScheduledTriggerConfig(BaseModel):
     """Validate configuration for scheduled automation triggers."""
@@ -78,5 +88,8 @@ def validate_trigger_configuration(
 
     if trigger_type == "scheduled":
         return ScheduledTriggerConfig.model_validate(trigger_config).model_dump(exclude_none=True)
+
+    if trigger_type == "event":
+        return EventTriggerConfig.model_validate(trigger_config).model_dump()
 
     return trigger_config

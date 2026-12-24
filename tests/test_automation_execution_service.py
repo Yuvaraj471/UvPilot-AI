@@ -9,11 +9,13 @@ import app.models  # noqa: F401
 from app.core.database import Base
 from app.models.automation_execution import AutomationExecution
 from app.models.automation_execution_log import AutomationExecutionLog
+from app.models.automation_workflow import AutomationWorkflow
 from app.models.organization import Organization
 from app.models.organization_membership import OrganizationMembership
 from app.models.user import User
 from app.schemas.automation_execution import AutomationExecutionCreate
 from app.schemas.automation_workflow import AutomationWorkflowCreate
+from app.schemas.business_event import BusinessEvent
 from app.services.automation_execution_service import (
     create_automation_execution,
     create_automation_execution_log,
@@ -23,6 +25,7 @@ from app.services.automation_execution_service import (
     update_automation_execution_status,
 )
 from app.services.automation_workflow_service import create_automation_workflow
+from app.services.event_trigger_service import dispatch_business_event
 
 
 @pytest.fixture
@@ -1058,6 +1061,222 @@ def test_list_automation_execution_logs_rejects_another_organization(
                 organization_id=other_organization_id,
                 execution_id=execution.id,
             )
+
+    finally:
+        db.close()
+
+
+def _create_business_event(
+    context,
+    event_id="event-001",
+    event_type="lead.created",
+    payload=None,
+):
+    return BusinessEvent(
+        event_id=event_id,
+        event_type=event_type,
+        organization_id=context["organization_id"],
+        payload=payload or {},
+    )
+
+
+def test_dispatch_business_event_creates_execution(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            trigger_type="event",
+        )
+
+        event_data = _create_business_event(
+            automation_context,
+            payload={"lead_id": "lead-001"},
+        )
+
+        executions = dispatch_business_event(db, event_data)
+
+        assert len(executions) == 1
+        assert executions[0].workflow_id == workflow.id
+        assert executions[0].organization_id == automation_context["organization_id"]
+        assert executions[0].trigger_event_id == "event-001"
+        assert executions[0].status == "pending"
+        assert executions[0].input_data == {
+            "trigger_type": "event",
+            "event_id": "event-001",
+            "event_type": "lead.created",
+            "payload": {"lead_id": "lead-001"},
+        }
+
+    finally:
+        db.close()
+
+
+def test_dispatch_business_event_ignores_non_matching_workflow(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            trigger_type="event",
+        )
+        workflow.trigger_config = {"event": "client.created"}
+        db.commit()
+
+        event_data = _create_business_event(
+            automation_context,
+            event_type="lead.created",
+        )
+
+        executions = dispatch_business_event(db, event_data)
+
+        assert executions == []
+        assert db.query(AutomationExecution).count() == 0
+
+    finally:
+        db.close()
+
+
+def test_dispatch_business_event_ignores_inactive_workflow(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            trigger_type="event",
+        )
+        workflow.is_active = False
+        db.commit()
+
+        event_data = _create_business_event(automation_context)
+
+        executions = dispatch_business_event(db, event_data)
+
+        assert executions == []
+        assert db.query(AutomationExecution).count() == 0
+
+    finally:
+        db.close()
+
+
+def test_dispatch_business_event_prevents_duplicate_execution(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        _create_workflow(
+            db,
+            automation_context,
+            trigger_type="event",
+        )
+
+        event_data = _create_business_event(automation_context)
+
+        first_result = dispatch_business_event(db, event_data)
+        second_result = dispatch_business_event(db, event_data)
+
+        assert len(first_result) == 1
+        assert second_result == []
+        assert db.query(AutomationExecution).count() == 1
+
+    finally:
+        db.close()
+
+
+def test_dispatch_business_event_supports_multiple_workflows(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow_one = _create_workflow(
+            db,
+            automation_context,
+            name="Lead Notification One",
+            trigger_type="event",
+        )
+
+        workflow_two = _create_workflow(
+            db,
+            automation_context,
+            name="Lead Notification Two",
+            trigger_type="event",
+        )
+
+        event_data = _create_business_event(automation_context)
+
+        executions = dispatch_business_event(db, event_data)
+
+        assert len(executions) == 2
+        assert {execution.workflow_id for execution in executions} == {
+            workflow_one.id,
+            workflow_two.id,
+        }
+
+    finally:
+        db.close()
+
+
+def test_dispatch_business_event_isolates_organizations(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            trigger_type="event",
+        )
+
+        other_organization = Organization(
+            name="Other Event Store",
+            email="other-event-store@example.com",
+        )
+
+        db.add(other_organization)
+        db.flush()
+
+        other_workflow = AutomationWorkflow(
+            organization_id=other_organization.id,
+            name="Other Organization Lead Workflow",
+            trigger_type="event",
+            trigger_config={"event": "lead.created"},
+            workflow_config={"action": "send_notification"},
+            created_by=automation_context["user_id"],
+            is_active=True,
+        )
+
+        db.add(other_workflow)
+        db.commit()
+
+        event_data = _create_business_event(automation_context)
+
+        executions = dispatch_business_event(db, event_data)
+
+        assert len(executions) == 1
+        assert executions[0].workflow_id == workflow.id
+        assert executions[0].workflow_id != other_workflow.id
+        assert all(
+            execution.organization_id == automation_context["organization_id"]
+            for execution in executions
+        )
 
     finally:
         db.close()
