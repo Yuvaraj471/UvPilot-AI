@@ -203,7 +203,15 @@ def create_workflow(client, headers, **overrides):
         "trigger_config": {"event": "lead.created"},
         "workflow_config": {"steps": [{"action": "notify"}]},
     }
+
     data.update(overrides)
+
+    if data["trigger_type"] == "scheduled" and "trigger_config" not in overrides:
+        data["trigger_config"] = {
+            "frequency": "daily",
+            "timezone": "Asia/Kolkata",
+            "time": "09:00",
+        }
 
     return client.post(
         "/api/v1/automations",

@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models.automation_workflow import AutomationWorkflow
 from app.models.organization_membership import OrganizationMembership
+from app.schemas.automation_trigger import validate_trigger_configuration
 from app.schemas.automation_workflow import (
     AutomationWorkflowCreate,
     AutomationWorkflowUpdate,
@@ -38,8 +39,14 @@ def create_automation_workflow(
 
     _validate_active_member(db, organization_id, user_id)
 
+    workflow_values = workflow_data.model_dump()
+    workflow_values["trigger_config"] = validate_trigger_configuration(
+        workflow_values["trigger_type"],
+        workflow_values["trigger_config"],
+    )
+
     workflow = AutomationWorkflow(
-        **workflow_data.model_dump(),
+        **workflow_values,
         organization_id=organization_id,
         created_by=user_id,
     )
@@ -127,6 +134,14 @@ def update_automation_workflow(
     for field in ("name", "trigger_type", "trigger_config", "workflow_config"):
         if field in changes and changes[field] is None:
             raise ValueError(f"{field} cannot be null.")
+
+    final_trigger_type = changes.get("trigger_type", workflow.trigger_type)
+    final_trigger_config = changes.get("trigger_config", workflow.trigger_config)
+
+    changes["trigger_config"] = validate_trigger_configuration(
+        final_trigger_type,
+        final_trigger_config,
+    )
 
     for field, value in changes.items():
         setattr(workflow, field, value)

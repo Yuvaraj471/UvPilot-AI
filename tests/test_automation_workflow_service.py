@@ -96,11 +96,21 @@ def _workflow_data(
     name="Lead Follow-up",
     trigger_type="manual",
 ):
+    trigger_config = (
+        {
+            "frequency": "daily",
+            "timezone": "Asia/Kolkata",
+            "time": "09:00",
+        }
+        if trigger_type == "scheduled"
+        else {"event": "lead.created"}
+    )
+
     return AutomationWorkflowCreate(
         name=name,
         description="Follow up with new leads.",
         trigger_type=trigger_type,
-        trigger_config={"event": "lead.created"},
+        trigger_config=trigger_config,
         workflow_config={"action": "send_notification"},
     )
 
