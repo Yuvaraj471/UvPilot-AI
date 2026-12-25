@@ -28,6 +28,10 @@ class AutomationExecution(Base):
             ),
             name="ck_automation_execution_status",
         ),
+        CheckConstraint(
+            "risk_level IN ('low', 'medium', 'high', 'critical')",
+            name="ck_automation_execution_risk_level",
+        ),
         UniqueConstraint(
             "organization_id",
             "workflow_id",
@@ -82,8 +86,20 @@ class AutomationExecution(Base):
         nullable=True,
     )
 
+    requested_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
     requires_approval: Mapped[bool] = mapped_column(
         default=False,
+        nullable=False,
+    )
+
+    risk_level: Mapped[str] = mapped_column(
+        String(20),
+        default="low",
+        server_default="low",
         nullable=False,
     )
 

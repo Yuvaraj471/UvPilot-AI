@@ -9,9 +9,8 @@ from app.models.automation_execution import AutomationExecution
 from app.models.automation_execution_log import AutomationExecutionLog
 from app.models.automation_workflow import AutomationWorkflow
 from app.models.organization_membership import OrganizationMembership
-from app.schemas.automation_execution import (
-    AutomationExecutionCreate,
-)
+from app.schemas.automation_execution import AutomationExecutionCreate
+from app.services.automation_policy_service import get_automation_action_policy
 
 
 def _validate_active_member(
@@ -31,6 +30,28 @@ def _validate_active_member(
         raise ValueError("User is not an active organization member.")
 
 
+def _validate_approver(
+    db: Session,
+    organization_id: UUID,
+    user_id: UUID,
+) -> None:
+    """Ensure the user can approve or reject executions."""
+
+    statement = select(OrganizationMembership.role).where(
+        OrganizationMembership.organization_id == organization_id,
+        OrganizationMembership.user_id == user_id,
+        OrganizationMembership.is_active.is_(True),
+    )
+
+    role = db.scalar(statement)
+
+    if role is None:
+        raise ValueError("User is not an active organization member.")
+
+    if role not in {"owner", "admin", "manager"}:
+        raise PermissionError("User does not have permission to approve executions.")
+
+
 def get_automation_execution(
     db: Session,
     organization_id: UUID,
@@ -44,6 +65,131 @@ def get_automation_execution(
     )
 
     return db.scalar(statement)
+
+
+def approve_automation_execution(
+    db: Session,
+    organization_id: UUID,
+    execution_id: UUID,
+    approver_id: UUID,
+) -> AutomationExecution:
+    """Approve an execution and record its audit log."""
+
+    try:
+        _validate_approver(db, organization_id, approver_id)
+
+        statement = (
+            select(AutomationExecution)
+            .where(
+                AutomationExecution.id == execution_id,
+                AutomationExecution.organization_id == organization_id,
+            )
+            .with_for_update()
+        )
+
+        execution = db.scalar(statement)
+
+        if execution is None:
+            raise LookupError("Automation execution not found.")
+
+        if execution.status != "awaiting_approval":
+            raise ValueError("Execution is not awaiting approval.")
+
+        if not execution.requires_approval:
+            raise ValueError("Execution does not require approval.")
+
+        if execution.requested_by == approver_id:
+            raise PermissionError("Users cannot approve their own executions.")
+
+        now = datetime.now(UTC)
+
+        execution.approved_by = approver_id
+        execution.approved_at = now
+        execution.status = "pending"
+
+        db.add(
+            AutomationExecutionLog(
+                organization_id=organization_id,
+                execution_id=execution_id,
+                step_name="approval",
+                message="Automation execution approved.",
+                log_level="info",
+                details={"approved_by": str(approver_id)},
+            )
+        )
+
+        db.commit()
+        db.refresh(execution)
+
+        return execution
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+def reject_automation_execution(
+    db: Session,
+    organization_id: UUID,
+    execution_id: UUID,
+    rejector_id: UUID,
+    reason: str,
+) -> AutomationExecution:
+    """Reject an execution and record its audit log."""
+
+    try:
+        _validate_approver(db, organization_id, rejector_id)
+
+        if not reason or not reason.strip():
+            raise ValueError("A rejection reason is required.")
+
+        statement = (
+            select(AutomationExecution)
+            .where(
+                AutomationExecution.id == execution_id,
+                AutomationExecution.organization_id == organization_id,
+            )
+            .with_for_update()
+        )
+
+        execution = db.scalar(statement)
+
+        if execution is None:
+            raise LookupError("Automation execution not found.")
+
+        if execution.status != "awaiting_approval":
+            raise ValueError("Execution is not awaiting approval.")
+
+        if not execution.requires_approval:
+            raise ValueError("Execution does not require approval.")
+
+        now = datetime.now(UTC)
+
+        execution.status = "cancelled"
+        execution.completed_at = now
+
+        db.add(
+            AutomationExecutionLog(
+                organization_id=organization_id,
+                execution_id=execution_id,
+                step_name="rejection",
+                message="Automation execution rejected.",
+                log_level="warning",
+                details={
+                    "rejected_by": str(rejector_id),
+                    "reason": reason.strip()[:1000],
+                },
+            )
+        )
+
+        db.commit()
+        db.refresh(execution)
+
+        return execution
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 def list_automation_executions(
@@ -89,7 +235,7 @@ def create_automation_execution(
     user_id: UUID,
     execution_data: AutomationExecutionCreate,
 ) -> AutomationExecution:
-    """Create a pending execution for an active organization workflow."""
+    """Create an execution using its trusted server-side action policy."""
 
     try:
         _validate_active_member(db, organization_id, user_id)
@@ -110,12 +256,19 @@ def create_automation_execution(
         if execution_data.trigger_event_id and workflow.trigger_type != "event":
             raise ValueError("Trigger event IDs are only allowed for event-triggered workflows.")
 
+        policy = get_automation_action_policy(workflow.workflow_config)
+
+        requires_approval = policy["requires_approval"]
+
         execution = AutomationExecution(
             organization_id=organization_id,
             workflow_id=workflow.id,
+            requested_by=user_id,
             trigger_event_id=execution_data.trigger_event_id,
             input_data=execution_data.input_data,
-            status="pending",
+            risk_level=policy["risk_level"],
+            requires_approval=requires_approval,
+            status="awaiting_approval" if requires_approval else "pending",
         )
 
         db.add(execution)
@@ -167,7 +320,14 @@ def update_automation_execution_status(
         raise ValueError("Execution does not belong to this organization.")
 
     if status not in allowed_transitions.get(execution.status, set()):
-        raise ValueError(f"Cannot change execution status from " f"{execution.status} to {status}.")
+        raise ValueError(f"Cannot change execution status from {execution.status} to {status}.")
+
+    if (
+        status == "running"
+        and execution.requires_approval
+        and (execution.approved_by is None or execution.approved_at is None)
+    ):
+        raise ValueError("Execution requires approval before it can run.")
 
     if status == "failed" and (not error_message or not error_message.strip()):
         raise ValueError("An error message is required for failed executions.")

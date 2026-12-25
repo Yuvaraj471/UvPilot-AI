@@ -203,7 +203,7 @@ def create_workflow(client, headers, **overrides):
         "description": "Follow up with qualified leads.",
         "trigger_type": "event",
         "trigger_config": {"event": "lead.created"},
-        "workflow_config": {"steps": [{"action": "notify"}]},
+        "workflow_config": {"action": "read_business_data"},
     }
     data.update(overrides)
 
@@ -664,3 +664,277 @@ def test_staff_can_read_executions_but_cannot_create(
     )
 
     assert create_response.status_code == 403
+
+
+def test_manager_can_approve_execution(client, monkeypatch, test_db):
+    _, organization, owner_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "approval-owner@example.com",
+        "Approval Organization",
+        "approval-org@example.com",
+    )
+
+    workflow = create_workflow(
+        client,
+        owner_headers,
+        workflow_config={"action": "send_notification"},
+    )
+    assert workflow.status_code == 201, workflow.text
+
+    execution = create_execution(
+        client,
+        owner_headers,
+        workflow.json()["id"],
+    )
+    assert execution.status_code == 201, execution.text
+    assert execution.json()["status"] == "awaiting_approval"
+
+    manager_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "approval-manager@example.com",
+    )
+
+    manager_id = UUID(
+        client.get(
+            "/api/v1/auth/me",
+            headers=manager_headers,
+        ).json()["id"]
+    )
+
+    add_organization_member(
+        test_db,
+        organization.json()["id"],
+        manager_id,
+        "manager",
+    )
+
+    manager_org_headers = organization_headers(
+        manager_headers,
+        organization.json()["id"],
+    )
+
+    response = client.post(
+        f"/api/v1/automations/executions/{execution.json()['id']}/approve",
+        headers=manager_org_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "pending"
+    assert response.json()["approved_by"] == str(manager_id)
+    assert response.json()["approved_at"] is not None
+
+
+def test_requester_cannot_approve_own_execution(client, monkeypatch):
+    _, _, headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "self-approval@example.com",
+        "Self Approval Organization",
+        "self-approval-org@example.com",
+    )
+
+    workflow = create_workflow(
+        client,
+        headers,
+        workflow_config={"action": "send_notification"},
+    )
+    assert workflow.status_code == 201, workflow.text
+
+    execution = create_execution(
+        client,
+        headers,
+        workflow.json()["id"],
+    )
+    assert execution.status_code == 201, execution.text
+
+    response = client.post(
+        f"/api/v1/automations/executions/{execution.json()['id']}/approve",
+        headers=headers,
+    )
+
+    assert response.status_code == 403
+
+
+def test_staff_cannot_approve_execution(client, monkeypatch, test_db):
+    _, organization, owner_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "staff-approval-owner@example.com",
+        "Staff Approval Organization",
+        "staff-approval-org@example.com",
+    )
+
+    workflow = create_workflow(
+        client,
+        owner_headers,
+        workflow_config={"action": "send_notification"},
+    )
+    assert workflow.status_code == 201, workflow.text
+
+    execution = create_execution(
+        client,
+        owner_headers,
+        workflow.json()["id"],
+    )
+    assert execution.status_code == 201, execution.text
+
+    staff_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "staff-approval@example.com",
+    )
+
+    staff_id = UUID(
+        client.get(
+            "/api/v1/auth/me",
+            headers=staff_headers,
+        ).json()["id"]
+    )
+
+    add_organization_member(
+        test_db,
+        organization.json()["id"],
+        staff_id,
+        "staff",
+    )
+
+    staff_org_headers = organization_headers(
+        staff_headers,
+        organization.json()["id"],
+    )
+
+    response = client.post(
+        f"/api/v1/automations/executions/{execution.json()['id']}/approve",
+        headers=staff_org_headers,
+    )
+
+    assert response.status_code == 403
+
+
+def test_manager_can_reject_execution(client, monkeypatch, test_db):
+    _, organization, owner_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "rejection-owner@example.com",
+        "Rejection Organization",
+        "rejection-org@example.com",
+    )
+
+    workflow = create_workflow(
+        client,
+        owner_headers,
+        workflow_config={"action": "send_notification"},
+    )
+    assert workflow.status_code == 201, workflow.text
+
+    execution = create_execution(
+        client,
+        owner_headers,
+        workflow.json()["id"],
+    )
+    assert execution.status_code == 201, execution.text
+
+    manager_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "rejection-manager@example.com",
+    )
+
+    manager_id = UUID(
+        client.get(
+            "/api/v1/auth/me",
+            headers=manager_headers,
+        ).json()["id"]
+    )
+
+    add_organization_member(
+        test_db,
+        organization.json()["id"],
+        manager_id,
+        "manager",
+    )
+
+    manager_org_headers = organization_headers(
+        manager_headers,
+        organization.json()["id"],
+    )
+
+    response = client.post(
+        f"/api/v1/automations/executions/{execution.json()['id']}/reject",
+        json={"reason": "Notification content needs further review."},
+        headers=manager_org_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "cancelled"
+
+
+def test_approved_execution_cannot_be_approved_again(
+    client,
+    monkeypatch,
+    test_db,
+):
+    _, organization, owner_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "duplicate-approval-owner@example.com",
+        "Duplicate Approval Organization",
+        "duplicate-approval-org@example.com",
+    )
+
+    workflow = create_workflow(
+        client,
+        owner_headers,
+        workflow_config={"action": "send_notification"},
+    )
+    assert workflow.status_code == 201, workflow.text
+
+    execution = create_execution(
+        client,
+        owner_headers,
+        workflow.json()["id"],
+    )
+    assert execution.status_code == 201, execution.text
+
+    manager_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "duplicate-approval-manager@example.com",
+    )
+
+    manager_id = UUID(
+        client.get(
+            "/api/v1/auth/me",
+            headers=manager_headers,
+        ).json()["id"]
+    )
+
+    add_organization_member(
+        test_db,
+        organization.json()["id"],
+        manager_id,
+        "manager",
+    )
+
+    manager_org_headers = organization_headers(
+        manager_headers,
+        organization.json()["id"],
+    )
+
+    endpoint = f"/api/v1/automations/executions/{execution.json()['id']}/approve"
+
+    first_response = client.post(
+        endpoint,
+        headers=manager_org_headers,
+    )
+
+    assert first_response.status_code == 200, first_response.text
+
+    second_response = client.post(
+        endpoint,
+        headers=manager_org_headers,
+    )
+
+    assert second_response.status_code == 409

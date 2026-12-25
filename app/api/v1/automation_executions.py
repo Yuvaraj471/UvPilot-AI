@@ -13,6 +13,7 @@ from app.schemas.automation_execution import (
     AutomationExecutionCreate,
     AutomationExecutionListResponse,
     AutomationExecutionLogListResponse,
+    AutomationExecutionReject,
     AutomationExecutionResponse,
     AutomationExecutionStatus,
 )
@@ -62,6 +63,42 @@ def create_execution(
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/executions/{execution_id}/approve",
+    response_model=AutomationExecutionResponse,
+)
+def approve_execution(
+    execution_id: UUID,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    organization_membership: CreateExecutionMembership,
+):
+    """Approve an automation execution."""
+
+    try:
+        return automation_execution_service.approve_automation_execution(
+            db=db,
+            organization_id=organization_membership.organization_id,
+            execution_id=execution_id,
+            approver_id=current_user.id,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
 
@@ -159,3 +196,41 @@ def list_execution_logs(
         skip=skip,
         limit=limit,
     )
+
+
+@router.post(
+    "/executions/{execution_id}/reject",
+    response_model=AutomationExecutionResponse,
+)
+def reject_execution(
+    execution_id: UUID,
+    rejection_data: AutomationExecutionReject,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    organization_membership: CreateExecutionMembership,
+):
+    """Reject an automation execution."""
+
+    try:
+        return automation_execution_service.reject_automation_execution(
+            db=db,
+            organization_id=organization_membership.organization_id,
+            execution_id=execution_id,
+            rejector_id=current_user.id,
+            reason=rejection_data.reason,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc

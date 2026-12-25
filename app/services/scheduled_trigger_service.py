@@ -8,6 +8,9 @@ from sqlalchemy.orm import Session
 from app.models.automation_execution import AutomationExecution
 from app.models.automation_workflow import AutomationWorkflow
 from app.schemas.automation_trigger import ScheduledTriggerConfig
+from app.services.automation_policy_service import (
+    get_automation_action_policy,
+)
 
 
 def get_due_scheduled_workflows(
@@ -83,10 +86,17 @@ def dispatch_due_scheduled_workflows(
         if existing_execution is not None:
             continue
 
+        try:
+            policy = get_automation_action_policy(workflow.workflow_config)
+        except ValueError:
+            continue
+
         execution = AutomationExecution(
             organization_id=workflow.organization_id,
             workflow_id=workflow.id,
-            status="pending",
+            status=("awaiting_approval" if policy["requires_approval"] else "pending"),
+            requires_approval=policy["requires_approval"],
+            risk_level=policy["risk_level"],
             trigger_event_id=trigger_event_id,
             input_data={
                 "trigger_type": "scheduled",
@@ -97,10 +107,9 @@ def dispatch_due_scheduled_workflows(
         db.add(execution)
 
         try:
-            db.commit()
+            db.flush()
         except IntegrityError:
             db.rollback()
-
             duplicate = db.scalar(
                 select(AutomationExecution).where(
                     AutomationExecution.organization_id == workflow.organization_id,
@@ -108,10 +117,8 @@ def dispatch_due_scheduled_workflows(
                     AutomationExecution.trigger_event_id == trigger_event_id,
                 )
             )
-
             if duplicate is not None:
                 continue
-
             raise
 
         db.refresh(execution)

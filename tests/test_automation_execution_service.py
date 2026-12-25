@@ -17,11 +17,13 @@ from app.schemas.automation_execution import AutomationExecutionCreate
 from app.schemas.automation_workflow import AutomationWorkflowCreate
 from app.schemas.business_event import BusinessEvent
 from app.services.automation_execution_service import (
+    approve_automation_execution,
     create_automation_execution,
     create_automation_execution_log,
     get_automation_execution,
     list_automation_execution_logs,
     list_automation_executions,
+    reject_automation_execution,
     update_automation_execution_status,
 )
 from app.services.automation_workflow_service import create_automation_workflow
@@ -103,13 +105,14 @@ def _create_workflow(
     context,
     name="Lead Follow-up",
     trigger_type="manual",
+    action="read_business_data",
 ):
     workflow_data = AutomationWorkflowCreate(
         name=name,
         description="Follow up with new leads.",
         trigger_type=trigger_type,
         trigger_config={"event": "lead.created"},
-        workflow_config={"action": "send_notification"},
+        workflow_config={"action": action},
     )
 
     return create_automation_workflow(
@@ -156,9 +159,83 @@ def test_create_automation_execution_success(test_db, automation_context):
 
         assert execution.status == "pending"
         assert execution.organization_id == automation_context["organization_id"]
+        assert execution.requested_by == automation_context["user_id"]
         assert execution.workflow_id == workflow.id
         assert execution.input_data == {"lead_id": "lead-001"}
         assert execution.trigger_event_id is None
+
+    finally:
+        db.close()
+
+
+def test_high_risk_execution_requires_approval(test_db, automation_context):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            action="send_notification",
+        )
+
+        execution = _create_execution(db, automation_context, workflow)
+
+        assert execution.status == "awaiting_approval"
+        assert execution.risk_level == "high"
+        assert execution.requires_approval is True
+        assert execution.requested_by == automation_context["user_id"]
+
+    finally:
+        db.close()
+
+
+def test_low_risk_execution_does_not_require_approval(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            action="read_business_data",
+        )
+
+        execution = _create_execution(db, automation_context, workflow)
+
+        assert execution.status == "pending"
+        assert execution.risk_level == "low"
+        assert execution.requires_approval is False
+
+    finally:
+        db.close()
+
+
+def test_high_risk_execution_cannot_run_without_approval(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            action="send_notification",
+        )
+
+        execution = _create_execution(db, automation_context, workflow)
+
+        with pytest.raises(ValueError, match="Cannot change execution status"):
+            update_automation_execution_status(
+                db,
+                execution,
+                automation_context["organization_id"],
+                "running",
+            )
+
+        assert execution.status == "awaiting_approval"
 
     finally:
         db.close()
@@ -1277,6 +1354,299 @@ def test_dispatch_business_event_isolates_organizations(
             execution.organization_id == automation_context["organization_id"]
             for execution in executions
         )
+
+    finally:
+        db.close()
+
+
+def _create_member(db, context, role, email):
+    """Create an additional organization member."""
+
+    user = User(
+        email=email,
+        is_email_verified=True,
+        is_active=True,
+    )
+
+    db.add(user)
+    db.flush()
+
+    membership = OrganizationMembership(
+        organization_id=context["organization_id"],
+        user_id=user.id,
+        role=role,
+        is_active=True,
+    )
+
+    db.add(membership)
+    db.commit()
+    db.refresh(user)
+
+    return user
+
+
+def test_approve_automation_execution_success(test_db, automation_context):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            action="send_notification",
+        )
+
+        execution = _create_execution(db, automation_context, workflow)
+
+        manager = _create_member(
+            db,
+            automation_context,
+            "manager",
+            "execution-manager@example.com",
+        )
+
+        approved = approve_automation_execution(
+            db,
+            automation_context["organization_id"],
+            execution.id,
+            manager.id,
+        )
+
+        assert approved.status == "pending"
+        assert approved.approved_by == manager.id
+        assert approved.approved_at is not None
+
+        logs = (
+            db.query(AutomationExecutionLog)
+            .filter_by(
+                execution_id=execution.id,
+                step_name="approval",
+            )
+            .all()
+        )
+
+        assert len(logs) == 1
+        assert logs[0].details["approved_by"] == str(manager.id)
+
+    finally:
+        db.close()
+
+
+def test_reject_automation_execution_success(test_db, automation_context):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            action="send_notification",
+        )
+
+        execution = _create_execution(db, automation_context, workflow)
+
+        manager = _create_member(
+            db,
+            automation_context,
+            "manager",
+            "execution-reject-manager@example.com",
+        )
+
+        rejected = reject_automation_execution(
+            db,
+            automation_context["organization_id"],
+            execution.id,
+            manager.id,
+            "Notification content needs revision.",
+        )
+
+        assert rejected.status == "cancelled"
+        assert rejected.completed_at is not None
+
+        logs = (
+            db.query(AutomationExecutionLog)
+            .filter_by(
+                execution_id=execution.id,
+                step_name="rejection",
+            )
+            .all()
+        )
+
+        assert len(logs) == 1
+        assert logs[0].details["reason"] == "Notification content needs revision."
+        assert logs[0].details["rejected_by"] == str(manager.id)
+
+    finally:
+        db.close()
+
+
+def test_requester_cannot_approve_own_execution(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            action="send_notification",
+        )
+
+        execution = _create_execution(db, automation_context, workflow)
+
+        with pytest.raises(PermissionError, match="own executions"):
+            approve_automation_execution(
+                db,
+                automation_context["organization_id"],
+                execution.id,
+                automation_context["user_id"],
+            )
+
+        refreshed = get_automation_execution(
+            db,
+            automation_context["organization_id"],
+            execution.id,
+        )
+
+        assert refreshed.status == "awaiting_approval"
+        assert refreshed.approved_by is None
+
+    finally:
+        db.close()
+
+
+def test_staff_cannot_approve_execution(test_db, automation_context):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            action="send_notification",
+        )
+
+        execution = _create_execution(db, automation_context, workflow)
+
+        staff = _create_member(
+            db,
+            automation_context,
+            "staff",
+            "execution-staff@example.com",
+        )
+
+        with pytest.raises(PermissionError, match="permission"):
+            approve_automation_execution(
+                db,
+                automation_context["organization_id"],
+                execution.id,
+                staff.id,
+            )
+
+        refreshed = get_automation_execution(
+            db,
+            automation_context["organization_id"],
+            execution.id,
+        )
+
+        assert refreshed.status == "awaiting_approval"
+
+    finally:
+        db.close()
+
+
+def test_execution_cannot_be_approved_twice(test_db, automation_context):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            action="send_notification",
+        )
+
+        execution = _create_execution(db, automation_context, workflow)
+
+        manager = _create_member(
+            db,
+            automation_context,
+            "manager",
+            "execution-duplicate-manager@example.com",
+        )
+
+        approve_automation_execution(
+            db,
+            automation_context["organization_id"],
+            execution.id,
+            manager.id,
+        )
+
+        with pytest.raises(ValueError, match="not awaiting approval"):
+            approve_automation_execution(
+                db,
+                automation_context["organization_id"],
+                execution.id,
+                manager.id,
+            )
+
+    finally:
+        db.close()
+
+
+def test_dispatch_business_event_requires_approval_for_high_risk_action(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            trigger_type="event",
+            action="send_notification",
+        )
+
+        event_data = _create_business_event(
+            automation_context,
+            payload={"lead_id": "lead-002"},
+        )
+
+        executions = dispatch_business_event(db, event_data)
+
+        assert len(executions) == 1
+
+        execution = executions[0]
+
+        assert execution.workflow_id == workflow.id
+        assert execution.status == "awaiting_approval"
+        assert execution.requires_approval is True
+        assert execution.risk_level == "high"
+
+    finally:
+        db.close()
+
+
+def test_dispatch_business_event_skips_unsupported_action(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        _create_workflow(
+            db,
+            automation_context,
+            trigger_type="event",
+            action="unsupported_action",
+        )
+
+        event_data = _create_business_event(
+            automation_context,
+            payload={"lead_id": "lead-003"},
+        )
+
+        executions = dispatch_business_event(db, event_data)
+
+        assert executions == []
 
     finally:
         db.close()

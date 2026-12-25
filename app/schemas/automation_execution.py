@@ -47,7 +47,9 @@ class AutomationExecutionResponse(BaseModel):
     id: UUID
     organization_id: UUID
     workflow_id: UUID
+    requested_by: UUID | None
     status: AutomationExecutionStatus
+    risk_level: Literal["low", "medium", "high", "critical"]
     trigger_event_id: str | None
     input_data: dict
     output_data: dict | None
@@ -91,3 +93,19 @@ class AutomationExecutionListResponse(BaseModel):
     total: int
     skip: int
     limit: int
+
+
+class AutomationExecutionReject(BaseModel):
+    """Validate the reason for rejecting an automation execution."""
+
+    reason: str = Field(min_length=10, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        value = value.strip()
+
+        if len(value) < 10:
+            raise ValueError("Rejection reason must contain at least 10 characters.")
+
+        return value

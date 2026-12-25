@@ -247,7 +247,7 @@ def test_rejects_naive_datetime(test_db):
         db.close()
 
 
-def test_dispatch_creates_pending_execution(test_db, automation_context):
+def test_dispatch_creates_approval_required_execution(test_db, automation_context):
     db = test_db()
 
     try:
@@ -268,7 +268,9 @@ def test_dispatch_creates_pending_execution(test_db, automation_context):
 
         assert execution.workflow_id == workflow.id
         assert execution.organization_id == automation_context["organization_id"]
-        assert execution.status == "pending"
+        assert execution.status == "awaiting_approval"
+        assert execution.requires_approval is True
+        assert execution.risk_level == "high"
         assert execution.trigger_event_id == "schedule:daily:2026-12-24"
         assert execution.input_data["trigger_type"] == "scheduled"
 
