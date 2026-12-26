@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.v1.analytics import router as analytics_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.automation_executions import router as automation_executions_router
 from app.api.v1.automations import router as automations_router
@@ -121,6 +122,11 @@ app.include_router(
 
 app.include_router(
     tasks_router,
+    prefix=settings.API_V1_PREFIX,
+)
+
+app.include_router(
+    analytics_router,
     prefix=settings.API_V1_PREFIX,
 )
 
