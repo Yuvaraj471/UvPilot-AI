@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.schemas.agent import AgentAnalysisResponse
+
 
 class FinancialMetric(BaseModel):
     """Represent financial metrics for one currency."""
@@ -60,3 +62,10 @@ class BusinessAnalyticsResponse(BaseModel):
     leads: LeadAnalyticsResponse
     projects: ProjectAnalyticsResponse
     tasks: TaskAnalyticsResponse
+
+
+class BusinessInsightsResponse(BaseModel):
+    """Represent business analytics with AI-generated insights."""
+
+    analytics: BusinessAnalyticsResponse
+    insights: AgentAnalysisResponse
