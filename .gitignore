@@ -3,6 +3,7 @@
 .env
 .env.*
 !.env.example
+!frontend/.env.local.example
 *.pem
 *.key
 
@@ -36,6 +37,7 @@ node_modules/
 .next/
 out/
 .turbo/
+*.tsbuildinfo
 
 # Build outputs
 *.log

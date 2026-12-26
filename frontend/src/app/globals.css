@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-navy-950: #0b1526;
+  --color-navy-900: #102038;
+  --color-navy-800: #1b3152;
+  --color-navy-700: #264066;
+  --color-navy-600: #3b5273;
+
+  --color-ivory-50: #fbf8f3;
+  --color-ivory-100: #f4efe6;
+  --color-ivory-200: #eae2d4;
+  --color-ivory-300: #dcd2c0;
+
+  --color-ink-primary: #121c2d;
+  --color-ink-secondary: #344156;
+  --color-ink-muted: #526075;
+
+  --color-accent-orange: #c85a17;
+  --color-accent-orange-bright: #e06d26;
+  --color-accent-orange-soft: #fceee4;
+  --color-accent-orange-border: #efc7aa;
+
+  --color-status-sage: #1f6e52;
+  --color-status-sage-soft: #e6f2ed;
+  --color-status-amber: #a15c07;
+  --color-status-amber-soft: #fdf3e1;
+  --color-status-slate: #5c6b7f;
+  --color-status-crimson: #9f2d2b;
+  --color-status-crimson-soft: #fbe9e8;
+
+  --font-serif: var(--font-newsreader), Georgia, "Times New Roman", serif;
+  --font-sans: var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-ibm-plex-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --shadow-editorial: 0 1px 2px rgba(11, 21, 38, 0.04), 0 8px 24px -12px rgba(11, 21, 38, 0.1);
+  --shadow-console: 0 2px 4px rgba(11, 21, 38, 0.04), 0 24px 60px -20px rgba(11, 21, 38, 0.18);
+  --shadow-card-hover: 0 4px 12px rgba(11, 21, 38, 0.06), 0 18px 36px -18px rgba(11, 21, 38, 0.14);
+}
+
+:root {
+  color-scheme: light;
+  --background: #fbf8f3;
+  --foreground: #121c2d;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: #fbf8f3;
+  color: #121c2d;
+}
+
+body {
+  background-color: #fbf8f3;
+  color: #121c2d;
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: #fceee4;
+  color: #102038;
+}
+
+:focus-visible {
+  outline: 2px solid #c85a17;
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle architectural grid texture for editorial bands */
+.bg-editorial-grid {
+  background-image:
+    linear-gradient(to right, rgba(16, 32, 56, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(16, 32, 56, 0.045) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.bg-navy-grid {
+  background-image:
+    linear-gradient(to right, rgba(251, 248, 243, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(251, 248, 243, 0.04) 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+
+/* Hide scrollbars on touch tab strips cleanly */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
