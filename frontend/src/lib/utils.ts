@@ -40,10 +40,9 @@ export function formatINRCompact(amount: number): string {
   }
   if (abs >= 1_00_000) {
     const lakhs = abs / 1_00_000;
-    const formatted =
-      Number.isInteger(lakhs) || lakhs >= 10
-        ? indianNumberFormatter.format(Math.round(lakhs * 10) / 10)
-        : indianDecimalFormatter.format(lakhs);
+    const formatted = Number.isInteger(lakhs)
+      ? indianNumberFormatter.format(lakhs)
+      : indianDecimalFormatter.format(lakhs);
     return `${sign}₹${formatted} lakh`;
   }
   if (abs >= 1_000) {

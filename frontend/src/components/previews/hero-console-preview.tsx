@@ -143,10 +143,10 @@ export function HeroConsolePreview() {
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.08em] text-ivory-100/75 uppercase">
                   <Sparkles className="h-3.5 w-3.5 text-accent-orange-bright" />
-                  AI Recommendation
+                  AI Insight (Sample)
                 </span>
                 <span className="font-mono text-[10px] text-[#f7b185] tabular-nums">
-                  0.91
+                  91%
                 </span>
               </div>
               <p className="mt-2 text-[11.5px] leading-relaxed text-ivory-100/86">

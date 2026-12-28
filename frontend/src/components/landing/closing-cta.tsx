@@ -27,8 +27,8 @@ export function ClosingCta() {
             <em className="italic text-[#f7b185]">everyday business operations</em>.
           </h2>
           <p className="mx-auto mt-4 max-w-xl text-[15px] leading-relaxed text-ivory-100/74">
-            Explore the interactive product tour or test the human approval controls above
-            to see how UvPilot-AI keeps teams organized and in control.
+            Explore the interactive product tour or test the simulated approval controls
+            above, then sign in to use the live workspace modules.
           </p>
 
           <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">

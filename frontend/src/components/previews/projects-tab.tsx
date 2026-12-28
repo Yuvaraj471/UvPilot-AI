@@ -9,9 +9,12 @@ export function ProjectsTab() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-sm font-semibold text-navy-900">Active Projects & Tasks</h4>
-          <p className="text-xs text-ink-muted">
-            Monitor completion, owners, and overdue work in one view
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-sm font-semibold text-navy-900">Active Projects & Tasks</h4>
+            <Badge variant="navySoft" className="py-0 text-[10px]">Backend API ready</Badge>
+          </div>
+          <p className="mt-0.5 text-xs text-ink-muted">
+            Sample preview · authenticated UI screen planned next
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-xs">

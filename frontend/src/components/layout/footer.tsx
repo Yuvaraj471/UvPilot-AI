@@ -41,8 +41,9 @@ export function Footer() {
               projects, tasks, finance, and policy-controlled automations.
             </p>
             <p className="mt-4 text-xs text-ivory-100/55">
-              Public preview uses Indian sample data formatted in INR. Interactive sections
-              are demonstrations not yet connected to a live backend.
+              Public homepage previews use Indian sample data formatted in INR and are not
+              connected to a live backend. Sign in to use live Auth, Team/Roles, Overview,
+              Insights Agent, and CRM modules.
             </p>
           </div>
 

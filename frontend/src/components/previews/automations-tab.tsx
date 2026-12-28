@@ -26,13 +26,16 @@ export function AutomationsTab() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-sm font-semibold text-navy-900">Workflow Automations</h4>
-          <p className="text-xs text-ink-muted">
-            Supports scheduled, event-based, and manual workflows with execution history
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-sm font-semibold text-navy-900">Workflow Automations</h4>
+            <Badge variant="navySoft" className="py-0 text-[10px]">Backend API ready</Badge>
+          </div>
+          <p className="mt-0.5 text-xs text-ink-muted">
+            Sample runs matching backend statuses · toggles update local demo state only
           </p>
         </div>
-        <Badge variant="default" className="text-[10px]">
-          Interactive Demo
+        <Badge variant="orange" className="text-[10px]">
+          Demo Only
         </Badge>
       </div>
 

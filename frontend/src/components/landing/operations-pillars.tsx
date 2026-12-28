@@ -1,14 +1,15 @@
 "use client";
 
 import { ArrowRight, Building2, CheckCircle2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Reveal } from "@/components/ui/reveal";
 import { BUSINESS_PROBLEMS, WHO_ITS_FOR } from "@/data/showcase-data";
 
 const WORKFLOW_STEPS = [
-  { step: "01", title: "Capture & qualify", note: "Clients & leads enter CRM" },
-  { step: "02", title: "Deliver work", note: "Projects & tasks stay assigned" },
-  { step: "03", title: "Track finances", note: "Invoices, expenses & payments" },
-  { step: "04", title: "Review & automate", note: "Policies gate risky actions" },
+  { step: "01", title: "Capture & convert", note: "Leads & customers in CRM (live)" },
+  { step: "02", title: "Deliver work", note: "Projects & tasks (API ready)" },
+  { step: "03", title: "Track finances", note: "Invoices & payments (API ready)" },
+  { step: "04", title: "Review & automate", note: "Policies gate risky actions (API ready)" },
 ];
 
 export function OperationsPillars() {
@@ -44,12 +45,20 @@ export function OperationsPillars() {
         <div className="mt-10 grid gap-4 md:grid-cols-2">
           {BUSINESS_PROBLEMS.map((item, idx) => (
             <Reveal key={item.problem} delay={idx * 0.04}>
-              <article className="flex h-full flex-col justify-between rounded-2xl border border-ivory-200 bg-white p-5 sm:p-6">
+              <article className="flex h-full min-w-0 flex-col justify-between rounded-2xl border border-ivory-200 bg-white p-5 sm:p-6">
                 <div>
-                  <span className="font-mono text-[10.5px] font-medium tracking-[0.08em] text-accent-orange uppercase">
-                    {item.module}
-                  </span>
-                  <h3 className="mt-2 font-serif text-[22px] font-medium tracking-[-0.01em] text-navy-900">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[10.5px] font-medium tracking-[0.08em] text-accent-orange uppercase">
+                      {item.module}
+                    </span>
+                    <Badge
+                      variant={item.availability === "live" ? "sage" : "navySoft"}
+                      className="text-[10px]"
+                    >
+                      {item.availabilityLabel}
+                    </Badge>
+                  </div>
+                  <h3 className="mt-2.5 font-serif text-[22px] font-medium tracking-[-0.01em] text-navy-900">
                     {item.problem}
                   </h3>
                   <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
@@ -59,6 +68,25 @@ export function OperationsPillars() {
               </article>
             </Reveal>
           ))}
+        </div>
+
+        {/* Status Legend */}
+        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-ivory-200 bg-white/80 px-4 py-3 text-xs text-ink-secondary">
+          <span className="font-mono text-[10px] font-medium tracking-[0.08em] text-ink-muted uppercase">
+            Availability guide:
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <Badge variant="sage" className="py-0 text-[10px]">Live in app</Badge>
+            <span>Connected UI + API</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <Badge variant="navySoft" className="py-0 text-[10px]">Backend API ready</Badge>
+            <span>UI planned next</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <Badge variant="orange" className="py-0 text-[10px]">Demo</Badge>
+            <span>Sample data preview</span>
+          </span>
         </div>
 
         {/* How modules connect */}

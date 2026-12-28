@@ -47,19 +47,21 @@ export function LangGraphSection() {
               <em className="italic text-[#f7b185]">clear boundaries</em>.
             </h2>
             <p className="mt-3 text-[15px] leading-relaxed text-ivory-100/74">
-              Each analyst focuses on one area of your business, returns structured findings
-              and recommendations, and never edits your records or executes payments.
+              Five specialized analyst prompts exist in the backend. Today, only the{" "}
+              <strong className="font-medium text-ivory-50">Insights Agent</strong> is
+              exposed via an HTTP API; the other four remain backend modules without
+              dedicated HTTP endpoints yet. None can edit records or execute transactions.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="darkSubtle" className="py-1">
               <Lock className="h-3 w-3 text-accent-orange-bright" />
-              Read-only by design
+              1 API connected · 4 backend-only
             </Badge>
             <Badge variant="darkSubtle" className="py-1">
               <ShieldCheck className="h-3 w-3 text-[#6ec29e]" />
-              Grounded in supplied data
+              Read-only prompts
             </Badge>
           </div>
         </Reveal>
@@ -72,15 +74,29 @@ export function LangGraphSection() {
               delay={idx * 0.04}
               className={idx === 4 ? "sm:col-span-2 lg:col-span-1" : undefined}
             >
-              <article className="flex h-full flex-col justify-between rounded-2xl border border-ivory-50/12 bg-navy-900/75 p-5">
+              <article className="flex h-full min-w-0 flex-col justify-between rounded-2xl border border-ivory-50/12 bg-navy-900/75 p-5">
                 <div>
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ivory-50/12 bg-navy-950 text-accent-orange-bright">
-                      <Bot className="h-4 w-4" />
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ivory-50/12 bg-navy-950 text-accent-orange-bright">
+                        <Bot className="h-4 w-4" />
+                      </div>
+                      <h3 className="text-[15px] font-semibold text-ivory-50">
+                        {agent.name}
+                      </h3>
                     </div>
-                    <h3 className="text-[15px] font-semibold text-ivory-50">
-                      {agent.name}
-                    </h3>
+                    <Badge
+                      variant={
+                        agent.availability === "api_connected" ? "orangeDark" : "darkSubtle"
+                      }
+                      className={cn(
+                        "py-0.5 text-[10px]",
+                        agent.availability === "api_connected" &&
+                          "border-[#6ec29e]/35 bg-[#1f6e52]/25 text-[#8fd9b8]"
+                      )}
+                    >
+                      {agent.availabilityLabel}
+                    </Badge>
                   </div>
 
                   <p className="mt-3.5 text-xs leading-relaxed text-ivory-100/86">
@@ -124,13 +140,25 @@ export function LangGraphSection() {
 
         {/* Five Agents Accordion (Mobile) */}
         <div className="mt-8 rounded-2xl border border-ivory-50/12 bg-navy-900/75 px-4 sm:hidden">
-          <Accordion type="single" collapsible defaultValue="lead">
+          <Accordion type="single" collapsible defaultValue="insights">
             {SPECIALIZED_AGENTS.map((agent) => (
               <AccordionItem key={agent.id} value={agent.id}>
                 <AccordionTrigger className="text-ivory-50 hover:text-ivory-50">
-                  <span className="flex items-center gap-2.5">
-                    <Bot className="h-4 w-4 text-accent-orange-bright" />
+                  <span className="flex min-w-0 flex-wrap items-center gap-2">
+                    <Bot className="h-4 w-4 shrink-0 text-accent-orange-bright" />
                     <span>{agent.name}</span>
+                    <Badge
+                      variant={
+                        agent.availability === "api_connected" ? "orangeDark" : "darkSubtle"
+                      }
+                      className={cn(
+                        "py-0 text-[9.5px]",
+                        agent.availability === "api_connected" &&
+                          "border-[#6ec29e]/35 bg-[#1f6e52]/25 text-[#8fd9b8]"
+                      )}
+                    >
+                      {agent.availabilityLabel}
+                    </Badge>
                   </span>
                 </AccordionTrigger>
                 <AccordionContent className="space-y-3 text-xs text-ivory-100/80">
@@ -182,15 +210,20 @@ export function LangGraphSection() {
                   Step-by-step lead triage, without black-box guessing
                 </h3>
                 <p className="mt-2 text-xs leading-relaxed text-ivory-100/75 sm:text-sm">
-                  Instead of asking an AI to improvise freely, UvPilot-AI uses LangGraph to
-                  follow a fixed three-step path for every customer enquiry: read the
-                  message, classify urgency (Hot, Warm, or Cold), and route it to the
-                  matching follow-up recommendation.
+                  In the backend graph (
+                  <code className="break-all font-mono text-[11px] text-ivory-50/90">
+                    lead_qualification_graph.py
+                  </code>
+                  ), LangGraph follows a fixed three-step path: read the enquiry, classify
+                  urgency (Hot, Warm, or Cold), and route it to a matching recommendation.{" "}
+                  <strong className="font-medium text-ivory-50">
+                    This workflow is not yet exposed via a CRM HTTP endpoint.
+                  </strong>
                 </p>
               </div>
 
               <Badge variant="darkSubtle" className="self-start lg:self-auto text-[10px]">
-                Interactive Demo · Sample Enquiries
+                Simulated Demo · Not Connected to CRM
               </Badge>
             </div>
 

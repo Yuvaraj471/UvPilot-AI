@@ -53,11 +53,14 @@ export function FinanceTab() {
       <div className="rounded-xl border border-ivory-200 bg-white p-4 sm:p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h4 className="text-sm font-semibold text-navy-900">
-              Invoiced vs. Collected (INR)
-            </h4>
-            <p className="text-xs text-ink-muted">
-              Track receivable gaps per month · Indian numbering
+            <div className="flex flex-wrap items-center gap-2">
+              <h4 className="text-sm font-semibold text-navy-900">
+                Invoiced vs. Collected (INR)
+              </h4>
+              <Badge variant="navySoft" className="py-0 text-[10px]">Backend API ready</Badge>
+            </div>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              Sample monthly breakdown · authenticated Finance UI planned next
             </p>
           </div>
           <div className="flex items-center gap-3 text-[11px] text-ink-muted">
@@ -76,7 +79,7 @@ export function FinanceTab() {
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={MONTHLY_CASH_SERIES}
-              margin={{ top: 4, right: 6, left: -2, bottom: 0 }}
+              margin={{ top: 4, right: 6, left: 4, bottom: 0 }}
             >
               <CartesianGrid strokeDasharray="3 3" stroke="#EAE2D4" vertical={false} />
               <XAxis
@@ -86,7 +89,7 @@ export function FinanceTab() {
                 tickLine={false}
               />
               <YAxis
-                width={60}
+                width={72}
                 tick={{ fill: "#526075", fontSize: 10.5 }}
                 axisLine={false}
                 tickLine={false}
@@ -110,7 +113,7 @@ export function FinanceTab() {
       </div>
 
       {/* Invoices Table (Desktop) */}
-      <div className="hidden overflow-hidden rounded-xl border border-ivory-200 bg-white md:block">
+      <div className="hidden overflow-x-auto rounded-xl border border-ivory-200 bg-white md:block">
         <div className="flex items-center justify-between border-b border-ivory-200 bg-ivory-50/70 px-4 py-2.5">
           <span className="text-xs font-semibold text-navy-900">Sample Invoices</span>
           <span className="text-[11px] text-ink-muted">Values in INR</span>

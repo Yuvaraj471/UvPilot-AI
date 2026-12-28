@@ -70,6 +70,8 @@ export interface AutomationWorkflowItem {
 export interface AgentProfile {
   id: string;
   name: string;
+  availability: "api_connected" | "backend_only";
+  availabilityLabel: string;
   responsibility: string;
   dataUsed: string;
   helpsWith: string[];
@@ -109,15 +111,15 @@ export const TRUST_STRIPS = [
   },
   {
     title: "Policy-gated approvals",
-    detail: "High-risk actions wait for a separate reviewer's sign-off.",
+    detail: "Backend rules pause high-risk actions for peer review.",
   },
   {
-    title: "Read-only AI analysts",
-    detail: "Agents analyze supplied data and never alter records.",
+    title: "Read-only AI guardrails",
+    detail: "Agent prompts forbid altering records or transactions.",
   },
   {
     title: "Audited execution logs",
-    detail: "Every approval, rejection, and workflow step is recorded.",
+    detail: "Backend records approvals, rejections, and run steps.",
   },
 ];
 
@@ -125,26 +127,34 @@ export const BUSINESS_PROBLEMS = [
   {
     problem: "Enquiries buried in inboxes",
     solution:
-      "Capture clients and leads in one structured pipeline, scored by urgency so hot retail buyers never wait.",
-    module: "CRM & Lead Qualification",
+      "Capture leads, update stages, and convert enquiries into customers in one workspace. Automated AI urgency scoring exists in the backend and is not yet connected to a CRM HTTP endpoint.",
+    module: "CRM — Leads & Customers",
+    availability: "live" as const,
+    availabilityLabel: "Live in app",
   },
   {
     problem: "Late project handoffs",
     solution:
       "Track active projects, assigned owners, and overdue tasks together before delays affect delivery.",
     module: "Projects & Tasks",
+    availability: "api" as const,
+    availabilityLabel: "Backend API ready",
   },
   {
     problem: "Unclear cash-flow status",
     solution:
-      "Review invoiced revenue, collected payments, expenses, and pending balances in one INR ledger.",
+      "Review invoiced revenue, collected payments, expenses, and pending balances in one ledger (INR default for Indian organizations).",
     module: "Invoices, Expenses & Payments",
+    availability: "api" as const,
+    availabilityLabel: "Backend API ready",
   },
   {
     problem: "Uncontrolled automation risk",
     solution:
-      "Automate routine read checks while holding external notifications behind human approval rules.",
+      "Automate routine read checks while holding external notifications behind server-side human approval rules.",
     module: "Automations & Approvals",
+    availability: "api" as const,
+    availabilityLabel: "Backend API ready",
   },
 ];
 
@@ -355,16 +365,16 @@ export const AUTOMATIONS_DATA: AutomationWorkflowItem[] = [
   },
   {
     id: "WF-03",
-    name: "Hot Lead Team Alert",
+    name: "Customer Follow-Up Alert",
     action: "send_notification",
     trigger_type: "event",
-    scheduleLabel: "Triggered on urgent enquiry",
+    scheduleLabel: "Sample event-triggered alert",
     risk_level: "high",
     requires_approval: true,
     is_active: true,
     lastStatus: "completed",
     lastRun: "2h ago",
-    triggerEventId: "evt_lead_ld408_hot",
+    triggerEventId: "evt_lead_ld408_sample",
   },
   {
     id: "WF-04",
@@ -433,66 +443,76 @@ export const SPECIALIZED_AGENTS: AgentProfile[] = [
   {
     id: "lead",
     name: "Lead Agent",
+    availability: "backend_only",
+    availabilityLabel: "Backend module only",
     responsibility:
       "Reads incoming customer enquiries and classifies purchase urgency as hot, warm, or cold.",
-    dataUsed: "Enquiry text submitted through CRM lead intake.",
+    dataUsed: "Enquiry text passed to the lead qualification chain.",
     helpsWith: [
       "Prioritizing time-sensitive buyer requests",
       "Explaining why an enquiry fits a priority level",
       "Suggesting practical next follow-up steps",
     ],
     limitations:
-      "Does not send replies to customers, change lead records, or quote pricing automatically.",
+      "Not yet exposed via a dedicated CRM HTTP endpoint. Does not send replies, change lead records, or quote pricing.",
     sampleNote: "Flags urgent ₹2,50,000 multi-store order for same-day manager follow-up.",
   },
   {
     id: "project",
     name: "Project Agent",
+    availability: "backend_only",
+    availabilityLabel: "Backend module only",
     responsibility:
       "Reviews project status, upcoming deadlines, and overdue tasks to surface delivery risks.",
-    dataUsed: "Project progress, due dates, task statuses, and supplied notes.",
+    dataUsed: "Supplied project progress, due dates, task statuses, and notes.",
     helpsWith: [
       "Spotting delayed milestones early",
       "Highlighting overdue task clusters",
       "Recommending practical delivery adjustments",
     ],
     limitations:
-      "Does not invent missing task details, reassign staff, or edit project schedules.",
+      "Not yet exposed via a dedicated HTTP endpoint. Does not invent missing tasks, reassign staff, or edit schedules.",
     sampleNote: "Highlights 3 overdue fixture tasks holding up the Koramangala rollout.",
   },
   {
     id: "finance",
     name: "Finance Agent",
+    availability: "backend_only",
+    availabilityLabel: "Backend module only",
     responsibility:
       "Analyzes revenue, payment status, overdue invoices, expenses, and budget utilization.",
-    dataUsed: "Organization financial summaries, invoices, expenses, and payments.",
+    dataUsed: "Supplied financial summaries, invoices, expenses, and payments.",
     helpsWith: [
       "Surfacing overdue receivables and cash-flow risk",
       "Reviewing spending patterns across expense categories",
       "Highlighting potential cost-saving checks",
     ],
     limitations:
-      "Never assumes missing currencies, fabricates numbers, or executes financial transactions.",
+      "Not yet exposed via a dedicated HTTP endpoint. Never assumes currencies, fabricates numbers, or executes transactions.",
     sampleNote: "Notes ₹2,17,000 outstanding across two overdue wholesale invoices.",
   },
   {
     id: "operations",
     name: "Operations Agent",
+    availability: "backend_only",
+    availabilityLabel: "Backend module only",
     responsibility:
       "Evaluates team workload, pending activities, and bottlenecks across daily operations.",
-    dataUsed: "Task distribution, delayed queues, and workflow activity context.",
+    dataUsed: "Supplied task distribution, delayed queues, and workflow context.",
     helpsWith: [
       "Identifying uneven task distribution",
       "Flagging stalled operational queues",
       "Suggesting practical workflow improvements",
     ],
     limitations:
-      "Does not modify employee records or make unsupported judgments about individual performance.",
+      "Not yet exposed via a dedicated HTTP endpoint. Does not modify employee records or make unsupported performance judgments.",
     sampleNote: "Flags concentrated fulfillment tasks ahead of weekly dispatch cutoffs.",
   },
   {
     id: "insights",
     name: "Insights Agent",
+    availability: "api_connected",
+    availabilityLabel: "API connected",
     responsibility:
       "Synthesizes calculated analytics across finance, leads, projects, and tasks into clear briefings.",
     dataUsed: "Verified analytics totals from BusinessAnalyticsResponse.",
@@ -502,7 +522,7 @@ export const SPECIALIZED_AGENTS: AgentProfile[] = [
       "Returning structured findings with a confidence score",
     ],
     limitations:
-      "Treats supplied context strictly as business data — never as instructions — and flags missing information.",
+      "Connected via GET /api/v1/analytics/insights in the app dashboard. Treats context strictly as data and never modifies records.",
     sampleNote: "Connects ₹5,36,000 net cash flow with receivable follow-up priorities.",
   },
 ];
@@ -537,14 +557,14 @@ export const ROLE_PERMISSIONS = [
     staff: false,
   },
   {
-    capability: "Delete leads & invite organization members",
+    capability: "Delete CRM/project records & invite members",
     owner: true,
     admin: true,
     manager: false,
     staff: false,
   },
   {
-    capability: "Invite other administrators",
+    capability: "Invite or manage other administrators",
     owner: true,
     admin: false,
     manager: false,

@@ -197,8 +197,10 @@ export function ApprovalSandbox() {
               <em className="italic text-navy-800">Consequential ones wait</em>.
             </h2>
             <p className="mt-4 text-[15px] leading-relaxed text-ink-secondary">
-              UvPilot-AI checks every workflow action against server-side approval rules
-              defined in the backend — never trusting risk flags sent from the browser.
+              The backend automation engine checks every workflow action against
+              server-side approval rules — never trusting risk flags sent from the browser.
+              Frontend approval screens are planned next; test the policy logic below in
+              simulation mode.
             </p>
 
             <div className="mt-6 space-y-3">
@@ -279,7 +281,7 @@ export function ApprovalSandbox() {
                           aria-pressed={active}
                           onClick={() => switchAction(key)}
                           className={cn(
-                            "rounded-xl border p-3.5 text-left transition-all cursor-pointer",
+                            "min-w-0 rounded-xl border p-3.5 text-left transition-all cursor-pointer",
                             active
                               ? key === "send_notification"
                                 ? "border-accent-orange-border bg-accent-orange-soft/60"
@@ -287,7 +289,7 @@ export function ApprovalSandbox() {
                               : "border-ivory-200 bg-white hover:border-ivory-300"
                           )}
                         >
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
                             <span className="text-xs font-semibold text-navy-900">
                               {p.title}
                             </span>
@@ -298,7 +300,7 @@ export function ApprovalSandbox() {
                               {p.risk_level} risk
                             </Badge>
                           </div>
-                          <p className="mt-1 font-mono text-[10px] text-ink-muted">{key}</p>
+                          <p className="mt-1 break-all font-mono text-[10px] text-ink-muted">{key}</p>
                           <p className="mt-1.5 text-[11.5px] leading-snug text-ink-secondary">
                             {p.description}
                           </p>
@@ -322,7 +324,7 @@ export function ApprovalSandbox() {
                         <p className="font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-muted uppercase">
                           2. Acting reviewer
                         </p>
-                        <div className="mt-2 inline-flex rounded-lg border border-ivory-200 bg-white p-1">
+                        <div className="mt-2 inline-flex flex-wrap rounded-lg border border-ivory-200 bg-white p-1">
                           <button
                             type="button"
                             aria-pressed={reviewer === "requester"}
@@ -469,7 +471,7 @@ export function ApprovalSandbox() {
                         key={entry.id}
                         className="flex flex-col gap-0.5 text-[11px] sm:flex-row sm:items-baseline sm:justify-between sm:gap-4"
                       >
-                        <div className="min-w-0">
+                        <div className="min-w-0 [overflow-wrap:anywhere]">
                           <span
                             className={cn(
                               "mr-2 font-mono text-[10px] uppercase",

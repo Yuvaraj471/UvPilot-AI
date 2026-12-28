@@ -10,11 +10,14 @@ export function AiInsightsTab() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-sm font-semibold text-navy-900">
-            AI Business Insights Briefing
-          </h4>
-          <p className="text-xs text-ink-muted">
-            Structured summary returned by the Insights Agent from verified analytics totals
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-sm font-semibold text-navy-900">
+              AI Business Insights Briefing
+            </h4>
+            <Badge variant="sage" className="py-0 text-[10px]">API connected</Badge>
+          </div>
+          <p className="mt-0.5 text-xs text-ink-muted">
+            Sample output mirroring GET /api/v1/analytics/insights (live inside /app)
           </p>
         </div>
         <Badge variant="navySoft" className="font-mono text-[10px] tabular-nums">
@@ -90,9 +93,12 @@ export function AiInsightsTab() {
       <div className="flex items-start gap-2.5 rounded-xl border border-ivory-200 bg-ivory-100/80 p-3.5 text-xs text-ink-secondary">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-navy-900" />
         <p>
-          <strong>Demonstration notice:</strong> Sample output shown above mirrors the
-          backend&apos;s read-only Insights Agent format. The agent never modifies records or
-          executes transactions.
+          <strong>Demonstration notice:</strong> The Insights Agent is connected in the
+          signed-in Business Overview Dashboard via{" "}
+          <code className="break-all font-mono text-[11px] text-navy-900">
+            GET /api/v1/analytics/insights
+          </code>
+          . The figures above are sample INR data.
         </p>
       </div>
     </div>

@@ -18,7 +18,7 @@ const TRUST_PILLARS = [
   {
     icon: ShieldCheck,
     title: "Transparent AI Guardrails",
-    body: "All five agents operate strictly read-only, returning structured outputs grounded in supplied records.",
+    body: "All five backend agent prompts forbid record edits. Insights Agent is live via API; the other four await HTTP wiring.",
   },
 ];
 
@@ -68,7 +68,7 @@ export function RoleMatrix() {
         </div>
 
         {/* Desktop & Tablet Role Matrix */}
-        <Reveal delay={0.06} className="mt-10 hidden overflow-hidden rounded-2xl border border-ivory-200 bg-white sm:block">
+        <Reveal delay={0.06} className="mt-10 hidden overflow-x-auto rounded-2xl border border-ivory-200 bg-white sm:block">
           <table className="w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-ivory-200 bg-ivory-50/90">

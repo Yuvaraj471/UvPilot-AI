@@ -68,8 +68,9 @@ export function DashboardShowcase() {
           </div>
 
           <p className="max-w-sm text-sm leading-relaxed text-ink-secondary">
-            Switch between all six workspace views below. Financial amounts use Indian sample
-            data formatted in INR — not connected to a live backend.
+            Switch between all six workspace views below. Overview, CRM, and Insights Agent
+            are live inside the signed-in app; Projects, Finance, and Automations are
+            backend-API ready. All figures shown here are INR sample data.
           </p>
         </Reveal>
 

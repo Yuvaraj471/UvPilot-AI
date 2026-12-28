@@ -70,7 +70,9 @@ export function OverviewTab() {
               <h4 className="text-sm font-semibold text-navy-900">
                 Collected Revenue vs. Expenses (INR)
               </h4>
-              <p className="text-xs text-ink-muted">Sample monthly trend · Jul – Dec</p>
+              <p className="text-xs text-ink-muted">
+                Sample monthly trend · live analytics API returns period totals
+              </p>
             </div>
             <div className="flex items-center gap-3 text-[11px] text-ink-muted">
               <span className="inline-flex items-center gap-1.5">
@@ -88,7 +90,7 @@ export function OverviewTab() {
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
                 data={MONTHLY_CASH_SERIES}
-                margin={{ top: 6, right: 8, left: -2, bottom: 0 }}
+                margin={{ top: 6, right: 8, left: 4, bottom: 0 }}
               >
                 <defs>
                   <linearGradient id="uvNavyFill" x1="0" y1="0" x2="0" y2="1">
@@ -108,7 +110,7 @@ export function OverviewTab() {
                   tickLine={false}
                 />
                 <YAxis
-                  width={60}
+                  width={72}
                   tick={{ fill: "#526075", fontSize: 10.5 }}
                   axisLine={false}
                   tickLine={false}
@@ -155,7 +157,7 @@ export function OverviewTab() {
                 </span>
               </div>
               <Badge variant="orangeDark" className="font-mono text-[10px] tabular-nums">
-                {AI_OVERVIEW_INSIGHT.confidence} conf
+                {Math.round(AI_OVERVIEW_INSIGHT.confidence * 100)}% conf
               </Badge>
             </div>
 

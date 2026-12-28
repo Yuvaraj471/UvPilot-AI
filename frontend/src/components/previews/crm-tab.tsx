@@ -31,9 +31,13 @@ export function CrmTab() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h4 className="text-sm font-semibold text-navy-900">CRM — Potential Customers</h4>
-          <p className="text-xs text-ink-muted">
-            Filter sample leads by urgency · Values formatted in INR
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-sm font-semibold text-navy-900">CRM — Potential Customers</h4>
+            <Badge variant="sage" className="py-0 text-[10px]">Live in app</Badge>
+          </div>
+          <p className="mt-0.5 text-xs text-ink-muted">
+            Sample data. Priority scores &amp; estimated INR values are demo-only — live CRM
+            does not yet expose AI lead scoring or deal values.
           </p>
         </div>
 
@@ -62,7 +66,7 @@ export function CrmTab() {
       </div>
 
       {/* Desktop Table */}
-      <div className="hidden overflow-hidden rounded-xl border border-ivory-200 bg-white md:block">
+      <div className="hidden overflow-x-auto rounded-xl border border-ivory-200 bg-white md:block">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-ivory-200 bg-ivory-50/80 text-[10.5px] font-medium tracking-[0.05em] text-ink-muted uppercase">
