@@ -41,8 +41,8 @@ interface NavItem {
 const APP_NAV_ITEMS: NavItem[] = [
   { href: "/app", label: "Overview", icon: LayoutDashboard, available: true },
   { href: "/app/crm", label: "Clients & Leads", icon: Users, available: true },
+  { href: "/app/projects", label: "Projects & Tasks", icon: FolderKanban, available: true },
   { href: "/app/settings/team", label: "Team & Organization", icon: UsersRound, available: true },
-  { href: "/app#modules", label: "Projects & Tasks", icon: FolderKanban, available: false },
   { href: "/app#modules", label: "Finance", icon: Landmark, available: false },
   { href: "/app#modules", label: "Automations", icon: Workflow, available: false },
   { href: "/app#modules", label: "Approvals", icon: ShieldCheck, available: false },
