@@ -109,6 +109,9 @@ export default function ExecutionDetailPage() {
   >(() => new Map());
 
   const [notice, setNotice] = React.useState<string | null>(null);
+  const [permissionNotice, setPermissionNotice] = React.useState<string | null>(
+    null
+  );
   const [approveOpen, setApproveOpen] = React.useState(false);
   const [approveError, setApproveError] = React.useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = React.useState(false);
@@ -127,12 +130,15 @@ export default function ExecutionDetailPage() {
   const orgIdRef = React.useRef<string | null>(organizationId);
   const executionIdRef = React.useRef(executionId);
   const canManageRef = React.useRef(canManage);
+  const currentUserIdRef = React.useRef(user.id);
   const prevKeyRef = React.useRef<string>("");
   const prevCanManageRef = React.useRef(canManage);
+  const roleReverifyTriggeredRef = React.useRef(false);
 
   orgIdRef.current = organizationId;
   executionIdRef.current = executionId;
   canManageRef.current = canManage;
+  currentUserIdRef.current = user.id;
 
   React.useEffect(() => {
     const key = `${organizationId ?? "none"}:${executionId}`;
@@ -158,6 +164,8 @@ export default function ExecutionDetailPage() {
       setLogsError(null);
       setMemberEmailMap(new Map());
       setNotice(null);
+      setPermissionNotice(null);
+      roleReverifyTriggeredRef.current = false;
       setApproveOpen(false);
       setApproveError(null);
       setRejectOpen(false);
@@ -175,6 +183,7 @@ export default function ExecutionDetailPage() {
       setApproveError(null);
       setRejectOpen(false);
       setRejectError(null);
+      setDeciding(false);
     }
   }, [canManage]);
 
@@ -315,8 +324,39 @@ export default function ExecutionDetailPage() {
     void fetchLogs();
   }, [roleReady, isValidExecutionId, fetchLogs]);
 
+  function handleDecisionForbidden(
+    message: string,
+    action: "approve" | "reject"
+  ) {
+    const isSelfApproval = action === "approve" && /own execution/i.test(message);
+    if (isSelfApproval) {
+      setApproveError(message);
+      return;
+    }
+    setApproveOpen(false);
+    setApproveError(null);
+    setRejectOpen(false);
+    setRejectError(null);
+    setDeciding(false);
+    if (!roleReverifyTriggeredRef.current && !loadingRole) {
+      roleReverifyTriggeredRef.current = true;
+      setPermissionNotice(
+        `${message} Re-verifying your workspace permissions.`
+      );
+      retryRoleVerification();
+    } else {
+      setPermissionNotice(message);
+    }
+  }
+
   async function handleConfirmApprove() {
     if (!organizationId || !execution || !canManage || deciding) return;
+    if (
+      execution.requested_by !== null &&
+      execution.requested_by === user.id
+    ) {
+      return;
+    }
     const reqOrgId = organizationId;
     const reqExecutionId = execution.id;
     const reqSeq = ++mutationSeqRef.current;
@@ -328,6 +368,7 @@ export default function ExecutionDetailPage() {
 
     setApproveError(null);
     setNotice(null);
+    setPermissionNotice(null);
     setDeciding(true);
     try {
       const updated = await backendApi<AutomationExecutionResponse>(
@@ -335,6 +376,13 @@ export default function ExecutionDetailPage() {
         { method: "POST", organizationId: reqOrgId }
       );
       if (!isStillCurrent() || !canManageRef.current) return;
+      if (
+        updated.requested_by !== null &&
+        updated.requested_by === currentUserIdRef.current
+      ) {
+        return;
+      }
+      roleReverifyTriggeredRef.current = false;
       setExecution(updated);
       setApproveOpen(false);
       setNotice(
@@ -347,11 +395,15 @@ export default function ExecutionDetailPage() {
       }
     } catch (err) {
       if (!isStillCurrent()) return;
-      setApproveError(
-        err instanceof ApiError
-          ? err.message
-          : "Unable to approve this execution."
-      );
+      if (err instanceof ApiError && err.status === 403) {
+        handleDecisionForbidden(err.message, "approve");
+      } else {
+        setApproveError(
+          err instanceof ApiError
+            ? err.message
+            : "Unable to approve this execution."
+        );
+      }
     } finally {
       if (isStillCurrent()) {
         setDeciding(false);
@@ -372,6 +424,7 @@ export default function ExecutionDetailPage() {
 
     setRejectError(null);
     setNotice(null);
+    setPermissionNotice(null);
     setDeciding(true);
     try {
       const updated = await backendApi<AutomationExecutionResponse>(
@@ -383,6 +436,7 @@ export default function ExecutionDetailPage() {
         }
       );
       if (!isStillCurrent() || !canManageRef.current) return;
+      roleReverifyTriggeredRef.current = false;
       setExecution(updated);
       setRejectOpen(false);
       setNotice(
@@ -395,11 +449,15 @@ export default function ExecutionDetailPage() {
       }
     } catch (err) {
       if (!isStillCurrent()) return;
-      setRejectError(
-        err instanceof ApiError
-          ? err.message
-          : "Unable to reject this execution."
-      );
+      if (err instanceof ApiError && err.status === 403) {
+        handleDecisionForbidden(err.message, "reject");
+      } else {
+        setRejectError(
+          err instanceof ApiError
+            ? err.message
+            : "Unable to reject this execution."
+        );
+      }
     } finally {
       if (isStillCurrent()) {
         setDeciding(false);
@@ -473,6 +531,7 @@ export default function ExecutionDetailPage() {
             size="sm"
             disabled={loadingExecution || loadingLogs}
             onClick={() => {
+              roleReverifyTriggeredRef.current = false;
               void fetchExecution();
               void fetchLogs();
             }}
@@ -559,6 +618,22 @@ export default function ExecutionDetailPage() {
             </div>
           )}
 
+          {permissionNotice && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-3 rounded-xl border border-status-crimson/25 bg-status-crimson-soft px-4 py-3 text-xs font-medium text-status-crimson"
+            >
+              <span className="[overflow-wrap:anywhere]">{permissionNotice}</span>
+              <button
+                type="button"
+                onClick={() => setPermissionNotice(null)}
+                className="shrink-0 text-xs font-medium text-ink-muted hover:text-navy-900 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {/* Error Message Banner */}
           {execution.error_message && (
             <div
@@ -612,6 +687,7 @@ export default function ExecutionDetailPage() {
                       type="button"
                       disabled={isSelfRequester || deciding}
                       onClick={() => {
+                        if (!canManage || isSelfRequester) return;
                         setApproveError(null);
                         setApproveOpen(true);
                       }}
@@ -625,6 +701,7 @@ export default function ExecutionDetailPage() {
                       variant="outline"
                       disabled={deciding}
                       onClick={() => {
+                        if (!canManage) return;
                         setRejectError(null);
                         setRejectOpen(true);
                       }}

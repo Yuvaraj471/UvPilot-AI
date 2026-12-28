@@ -1553,6 +1553,56 @@ def test_staff_cannot_approve_execution(test_db, automation_context):
         db.close()
 
 
+def test_staff_cannot_reject_execution(test_db, automation_context):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            action="send_notification",
+        )
+
+        execution = _create_execution(db, automation_context, workflow)
+
+        staff = _create_member(
+            db,
+            automation_context,
+            "staff",
+            "execution-reject-staff@example.com",
+        )
+
+        with pytest.raises(PermissionError, match="permission"):
+            reject_automation_execution(
+                db,
+                automation_context["organization_id"],
+                execution.id,
+                staff.id,
+                "Attempting rejection without sufficient permissions.",
+            )
+
+        refreshed = get_automation_execution(
+            db,
+            automation_context["organization_id"],
+            execution.id,
+        )
+
+        assert refreshed.status == "awaiting_approval"
+        assert refreshed.completed_at is None
+        assert refreshed.approved_by is None
+        assert refreshed.approved_at is None
+
+        logs, _ = list_automation_execution_logs(
+            db,
+            automation_context["organization_id"],
+            execution.id,
+        )
+        assert not any(log.step_name == "rejection" for log in logs)
+
+    finally:
+        db.close()
+
+
 def test_execution_cannot_be_approved_twice(test_db, automation_context):
     db = test_db()
 

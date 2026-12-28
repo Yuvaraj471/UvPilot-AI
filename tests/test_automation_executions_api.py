@@ -813,6 +813,88 @@ def test_staff_cannot_approve_execution(client, monkeypatch, test_db):
     assert response.status_code == 403
 
 
+def test_staff_cannot_reject_execution(client, monkeypatch, test_db):
+    _, organization, owner_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "staff-rejection-owner@example.com",
+        "Staff Rejection Organization",
+        "staff-rejection-org@example.com",
+    )
+
+    workflow = create_workflow(
+        client,
+        owner_headers,
+        workflow_config={"action": "send_notification"},
+    )
+    assert workflow.status_code == 201, workflow.text
+
+    execution = create_execution(
+        client,
+        owner_headers,
+        workflow.json()["id"],
+    )
+    assert execution.status_code == 201, execution.text
+    execution_id = execution.json()["id"]
+
+    staff_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "staff-rejection@example.com",
+    )
+
+    staff_id = UUID(
+        client.get(
+            "/api/v1/auth/me",
+            headers=staff_headers,
+        ).json()["id"]
+    )
+
+    add_organization_member(
+        test_db,
+        organization.json()["id"],
+        staff_id,
+        "staff",
+    )
+
+    staff_org_headers = organization_headers(
+        staff_headers,
+        organization.json()["id"],
+    )
+
+    response = client.post(
+        f"/api/v1/automations/executions/{execution_id}/reject",
+        json={"reason": "Attempting rejection without required role permissions."},
+        headers=staff_org_headers,
+    )
+
+    assert response.status_code == 403
+
+    owner_org_headers = organization_headers(
+        owner_headers,
+        organization.json()["id"],
+    )
+
+    refreshed = client.get(
+        f"/api/v1/automations/executions/{execution_id}",
+        headers=owner_org_headers,
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["status"] == "awaiting_approval"
+    assert refreshed.json()["completed_at"] is None
+    assert refreshed.json()["approved_by"] is None
+    assert refreshed.json()["approved_at"] is None
+
+    logs = client.get(
+        f"/api/v1/automations/executions/{execution_id}/logs",
+        headers=owner_org_headers,
+    )
+    assert logs.status_code == 200, logs.text
+    assert not any(
+        log["step_name"] == "rejection" for log in logs.json()["items"]
+    )
+
+
 def test_manager_can_reject_execution(client, monkeypatch, test_db):
     _, organization, owner_headers = create_owner_organization(
         client,

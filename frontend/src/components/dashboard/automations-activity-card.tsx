@@ -1,4 +1,5 @@
-import { CheckCircle2, Clock, ShieldAlert, Workflow } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, CheckCircle2, Clock, ShieldAlert, Workflow } from "lucide-react";
 import { EmptyBlock, ErrorBlock, ForbiddenBlock } from "@/components/app/state-blocks";
 import { Badge } from "@/components/ui/badge";
 import { formatDateTime } from "@/lib/date-ranges";
@@ -115,9 +116,13 @@ export function AutomationsActivityCard({
               </span>
             </div>
             {pendingApprovalsCount > 0 && (
-              <Badge variant="orange" className="text-[10px]">
-                Review soon
-              </Badge>
+              <Link
+                href="/app/approvals"
+                className="inline-flex items-center gap-1 rounded-full border border-accent-orange-border bg-white px-2.5 py-0.5 text-[10.5px] font-medium text-accent-orange transition-colors hover:bg-accent-orange-soft"
+              >
+                Review queue
+                <ArrowRight className="h-3 w-3" />
+              </Link>
             )}
           </div>
 
@@ -161,10 +166,16 @@ export function AutomationsActivityCard({
             </ul>
           )}
 
-          <p className="mt-auto text-[11px] text-ink-muted">
-            Approving and rejecting executions will be available in the Approvals section
-            in an upcoming update.
-          </p>
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+            <span>Covers automation execution approvals</span>
+            <Link
+              href="/app/approvals"
+              className="inline-flex items-center gap-1 font-medium text-navy-900 hover:text-accent-orange"
+            >
+              Open approvals queue
+              <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
         </div>
       )}
     </section>

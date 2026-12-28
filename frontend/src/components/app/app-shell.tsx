@@ -45,7 +45,7 @@ const APP_NAV_ITEMS: NavItem[] = [
   { href: "/app/finance", label: "Finance", icon: Landmark, available: true },
   { href: "/app/settings/team", label: "Team & Organization", icon: UsersRound, available: true },
   { href: "/app/automations", label: "Automations", icon: Workflow, available: true },
-  { href: "/app#modules", label: "Approvals", icon: ShieldCheck, available: false },
+  { href: "/app/approvals", label: "Approvals", icon: ShieldCheck, available: true },
   { href: "/app#modules", label: "Business Insights", icon: Sparkles, available: false },
 ];
 
