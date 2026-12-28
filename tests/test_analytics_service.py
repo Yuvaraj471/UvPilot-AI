@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -306,6 +306,7 @@ def test_get_project_analytics_success(test_db, analytics_context):
                 status="active",
                 due_date=date(2026, 12, 20),
                 created_by=user.id,
+                created_at=datetime(2026, 12, 5, tzinfo=UTC),
             ),
             Project(
                 organization_id=organization_id,
@@ -313,6 +314,7 @@ def test_get_project_analytics_success(test_db, analytics_context):
                 status="completed",
                 due_date=date(2026, 12, 15),
                 created_by=user.id,
+                created_at=datetime(2026, 12, 5, tzinfo=UTC),
             ),
             Project(
                 organization_id=organization_id,
@@ -320,6 +322,7 @@ def test_get_project_analytics_success(test_db, analytics_context):
                 status="on_hold",
                 due_date=date(2026, 12, 10),
                 created_by=user.id,
+                created_at=datetime(2026, 12, 5, tzinfo=UTC),
             ),
             Project(
                 organization_id=organization_id,
@@ -327,6 +330,7 @@ def test_get_project_analytics_success(test_db, analytics_context):
                 status="planning",
                 due_date=date(2027, 1, 15),
                 created_by=user.id,
+                created_at=datetime(2026, 12, 5, tzinfo=UTC),
             ),
         ]
 
@@ -392,6 +396,7 @@ def test_get_task_analytics_success(test_db, analytics_context):
             name="Task Analytics Project",
             status="active",
             created_by=user.id,
+            created_at=datetime(2026, 12, 5, tzinfo=UTC),
         )
 
         db.add(project)
@@ -405,6 +410,7 @@ def test_get_task_analytics_success(test_db, analytics_context):
                 status="completed",
                 due_date=date(2026, 12, 10),
                 created_by=user.id,
+                created_at=datetime(2026, 12, 5, tzinfo=UTC),
             ),
             Task(
                 organization_id=organization_id,
@@ -413,6 +419,7 @@ def test_get_task_analytics_success(test_db, analytics_context):
                 status="todo",
                 due_date=date(2027, 1, 10),
                 created_by=user.id,
+                created_at=datetime(2026, 12, 5, tzinfo=UTC),
             ),
             Task(
                 organization_id=organization_id,
@@ -421,6 +428,7 @@ def test_get_task_analytics_success(test_db, analytics_context):
                 status="in_progress",
                 due_date=date(2026, 12, 20),
                 created_by=user.id,
+                created_at=datetime(2026, 12, 5, tzinfo=UTC),
             ),
             Task(
                 organization_id=organization_id,
@@ -429,6 +437,7 @@ def test_get_task_analytics_success(test_db, analytics_context):
                 status="cancelled",
                 due_date=date(2026, 12, 15),
                 created_by=user.id,
+                created_at=datetime(2026, 12, 5, tzinfo=UTC),
             ),
         ]
 
