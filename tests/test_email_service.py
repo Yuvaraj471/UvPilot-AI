@@ -181,6 +181,40 @@ def test_send_organization_invitation_email_uses_encoded_token(
     assert "token+with+special%26characters" in plain_content
 
 
+def test_send_organization_invitation_email_uses_accept_invite_route_and_frontend_url(
+    smtp_config,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        email_service.settings,
+        "FRONTEND_URL",
+        "https://app.example.com/",
+    )
+
+    mock_server = MagicMock()
+    mock_smtp = MagicMock()
+    mock_smtp.return_value.__enter__.return_value = mock_server
+
+    monkeypatch.setattr(email_service.smtplib, "SMTP", mock_smtp)
+
+    email_service.send_organization_invitation_email(
+        to_email="member@example.com",
+        token="sample token&value",
+        organization_name="Test Store",
+        role="staff",
+    )
+
+    sent_message = mock_server.send_message.call_args.args[0]
+    plain_content = sent_message.get_body(preferencelist=("plain",)).get_content()
+    html_content = sent_message.get_body(preferencelist=("html",)).get_content()
+    expected_url = "https://app.example.com/accept-invite?token=sample+token%26value"
+
+    assert expected_url in plain_content
+    assert f'href="{expected_url}"' in html_content
+    assert "/accept-invitation" not in plain_content
+    assert "/accept-invitation" not in html_content
+
+
 def test_send_organization_invitation_email_missing_configuration(
     smtp_config,
     monkeypatch,

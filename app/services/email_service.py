@@ -76,7 +76,7 @@ def send_organization_invitation_email(
         raise RuntimeError("Email SMTP configuration is incomplete.")
 
     invitation_url = (
-        f"{settings.FRONTEND_URL.rstrip('/')}/accept-invitation?" f"{urlencode({'token': token})}"
+        f"{settings.FRONTEND_URL.rstrip('/')}/accept-invite?" f"{urlencode({'token': token})}"
     )
 
     safe_organization_name = escape(organization_name)
