@@ -5,6 +5,7 @@
 
 export type MemberRole = "owner" | "admin" | "manager" | "staff";
 export type InvitationRole = "admin" | "manager" | "staff";
+export type EditableTeamRole = "admin" | "manager" | "staff";
 export type EmploymentType = "full_time" | "part_time" | "contract" | "intern";
 
 export interface UserResponse {
@@ -75,6 +76,33 @@ export interface TeamMemberResponse {
 export interface TeamMemberListResponse {
   members: TeamMemberResponse[];
   total: number;
+}
+
+export interface TeamMemberProfileUpdate {
+  job_title?: string | null;
+  department?: string | null;
+  phone?: string | null;
+  employment_type?: EmploymentType | null;
+}
+
+export interface TeamMemberRoleUpdate {
+  role: EditableTeamRole;
+}
+
+export interface OrganizationInvitationCreate {
+  email: string;
+  role: InvitationRole;
+}
+
+export interface OrganizationInvitationResponse {
+  id: string;
+  organization_id: string;
+  email: string;
+  role: InvitationRole;
+  expires_at: string;
+  accepted_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
 }
 
 export interface OrganizationMemberResponse {

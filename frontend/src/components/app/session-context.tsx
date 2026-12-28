@@ -32,6 +32,7 @@ interface SessionContextValue {
   switchingOrg: boolean;
   clearSwitchError: () => void;
   refreshOrganizations: () => Promise<void>;
+  updateOrganizationInContext: (updated: OrganizationResponse) => void;
   retryRoleVerification: () => void;
   selectOrganization: (orgId: string) => Promise<void>;
   createOrganization: (payload: OrganizationCreate) => Promise<OrganizationResponse>;
@@ -482,6 +483,15 @@ export function SessionProvider({
     setSwitchError(null);
   }, []);
 
+  const updateOrganizationInContext = React.useCallback(
+    (updated: OrganizationResponse) => {
+      setOrganizations((prev) =>
+        prev.map((org) => (org.id === updated.id ? updated : org))
+      );
+    },
+    []
+  );
+
   const retryRoleVerification = React.useCallback(() => {
     if (activeOrgIdRef.current) {
       setRoleVerificationVersion((v) => v + 1);
@@ -511,6 +521,7 @@ export function SessionProvider({
       switchingOrg,
       clearSwitchError,
       refreshOrganizations,
+      updateOrganizationInContext,
       retryRoleVerification,
       selectOrganization,
       createOrganization,
@@ -532,6 +543,7 @@ export function SessionProvider({
       switchingOrg,
       clearSwitchError,
       refreshOrganizations,
+      updateOrganizationInContext,
       retryRoleVerification,
       selectOrganization,
       createOrganization,
