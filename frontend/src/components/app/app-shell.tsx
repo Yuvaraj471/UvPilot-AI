@@ -44,7 +44,7 @@ const APP_NAV_ITEMS: NavItem[] = [
   { href: "/app/projects", label: "Projects & Tasks", icon: FolderKanban, available: true },
   { href: "/app/finance", label: "Finance", icon: Landmark, available: true },
   { href: "/app/settings/team", label: "Team & Organization", icon: UsersRound, available: true },
-  { href: "/app#modules", label: "Automations", icon: Workflow, available: false },
+  { href: "/app/automations", label: "Automations", icon: Workflow, available: true },
   { href: "/app#modules", label: "Approvals", icon: ShieldCheck, available: false },
   { href: "/app#modules", label: "Business Insights", icon: Sparkles, available: false },
 ];
@@ -241,7 +241,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Menu className="h-4.5 w-4.5" />
                 </button>
               </SheetTrigger>
-              <SheetContent className="p-5">
+              <SheetContent className="p-5" closeLabel="Close navigation menu">
                 <SheetTitle className="sr-only">Workspace navigation</SheetTitle>
                 <SheetDescription className="sr-only">
                   Switch organizations, navigate pages, or sign out.

@@ -94,7 +94,7 @@ export function Navbar() {
                 <Menu className="h-5 w-5" />
               </button>
             </SheetTrigger>
-            <SheetContent>
+            <SheetContent closeLabel="Close navigation menu">
               <div className="flex h-full flex-col px-6 pt-5 pb-7">
                 <div className="flex items-center gap-2.5 pr-12">
                   <UvPilotMark className="h-8 w-8" />
