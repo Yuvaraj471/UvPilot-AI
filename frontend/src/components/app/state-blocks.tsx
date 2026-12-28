@@ -55,15 +55,15 @@ export function ErrorBlock({
       role="alert"
       className="flex flex-col items-start gap-3 rounded-xl border border-status-crimson/25 bg-status-crimson-soft/75 p-5 sm:flex-row sm:items-center sm:justify-between"
     >
-      <div className="flex items-start gap-3">
+      <div className="flex min-w-0 items-start gap-3">
         <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-status-crimson" />
-        <div>
+        <div className="min-w-0">
           <p className="text-sm font-semibold text-navy-900">{title}</p>
-          <p className="mt-0.5 text-xs leading-relaxed text-status-crimson">{message}</p>
+          <p className="mt-0.5 [overflow-wrap:anywhere] text-xs leading-relaxed text-status-crimson">{message}</p>
         </div>
       </div>
       {onRetry && (
-        <Button variant="outline" size="sm" onClick={onRetry}>
+        <Button variant="outline" size="sm" onClick={onRetry} className="w-full shrink-0 sm:w-auto">
           Try again
         </Button>
       )}
@@ -107,9 +107,9 @@ export function ForbiddenBlock({
       className="flex items-start gap-3 rounded-xl border border-accent-orange-border bg-accent-orange-soft/70 p-5"
     >
       <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-accent-orange" />
-      <div>
+      <div className="min-w-0">
         <p className="text-sm font-semibold text-navy-900">Access restricted</p>
-        <p className="mt-0.5 text-xs leading-relaxed text-ink-secondary">{message}</p>
+        <p className="mt-0.5 [overflow-wrap:anywhere] text-xs leading-relaxed text-ink-secondary">{message}</p>
       </div>
     </div>
   );

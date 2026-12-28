@@ -40,8 +40,8 @@ interface NavItem {
 
 const APP_NAV_ITEMS: NavItem[] = [
   { href: "/app", label: "Overview", icon: LayoutDashboard, available: true },
+  { href: "/app/crm", label: "Clients & Leads", icon: Users, available: true },
   { href: "/app/settings/team", label: "Team & Organization", icon: UsersRound, available: true },
-  { href: "/app#modules", label: "Clients & Leads", icon: Users, available: false },
   { href: "/app#modules", label: "Projects & Tasks", icon: FolderKanban, available: false },
   { href: "/app#modules", label: "Finance", icon: Landmark, available: false },
   { href: "/app#modules", label: "Automations", icon: Workflow, available: false },
@@ -117,7 +117,11 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         <nav aria-label="Workspace navigation" className="space-y-1">
           {APP_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isActive = item.available && pathname === item.href;
+            const isActive =
+              item.available &&
+              (item.href === "/app"
+                ? pathname === "/app"
+                : pathname === item.href || pathname.startsWith(`${item.href}/`));
 
             if (!item.available) {
               return (
@@ -225,7 +229,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {!loadingRole && !switchingOrg && <RoleBadge role={activeRole} />}
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
