@@ -17,7 +17,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   EXECUTION_STATUS_LABELS,
+  formatAttemptCount,
   formatAutomationTimestamp,
+  isExecutionPotentiallyStale,
   shortId,
 } from "@/lib/automation-helpers";
 import {
@@ -43,6 +45,7 @@ interface ExecutionsSectionProps {
   memberEmailMap: Map<string, string>;
   canManage: boolean;
   hasActiveWorkflows: boolean;
+  leaseTimeoutSeconds?: number | null;
   onWorkflowFilterChange: (workflowId: string) => void;
   onStatusFilterChange: (status: AutomationExecutionStatus | "") => void;
   onClearFilters: () => void;
@@ -67,6 +70,7 @@ export function ExecutionsSection({
   memberEmailMap,
   canManage,
   hasActiveWorkflows,
+  leaseTimeoutSeconds = null,
   onWorkflowFilterChange,
   onStatusFilterChange,
   onClearFilters,
@@ -266,7 +270,36 @@ export function ExecutionsSection({
                           </p>
                         </td>
                         <td className="px-4 py-3.5 align-top">
-                          <ExecutionStatusBadge status={ex.status} />
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <ExecutionStatusBadge status={ex.status} />
+                              {isExecutionPotentiallyStale(
+                                ex,
+                                leaseTimeoutSeconds
+                              ) && (
+                                <Badge
+                                  variant="amber"
+                                  title="Client-side heuristic based on started_at and backend lease_timeout_seconds. Check the summary card for authoritative stale count."
+                                  className="text-[10px] font-medium"
+                                >
+                                  Potentially stale
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-ink-muted tabular-nums">
+                              Attempts:{" "}
+                              {formatAttemptCount(
+                                ex.attempt_count,
+                                ex.max_attempts
+                              )}
+                            </p>
+                            {ex.status === "pending" && ex.next_retry_at && (
+                              <p className="text-[11px] text-status-amber tabular-nums">
+                                Retry:{" "}
+                                {formatAutomationTimestamp(ex.next_retry_at)}
+                              </p>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3.5 align-top">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -292,7 +325,10 @@ export function ExecutionsSection({
                           {resolveRequesterLabel(ex.requested_by)}
                         </td>
                         <td className="px-4 py-3.5 align-top text-xs whitespace-nowrap text-ink-muted tabular-nums">
-                          {formatAutomationTimestamp(ex.created_at)}
+                          <p>{formatAutomationTimestamp(ex.created_at)}</p>
+                          <p className="mt-0.5 text-[11px]">
+                            Updated {formatAutomationTimestamp(ex.updated_at)}
+                          </p>
                         </td>
                         <td className="px-4 py-3.5 align-top text-right">
                           <Button
@@ -340,7 +376,21 @@ export function ExecutionsSection({
                         {shortId(ex.id)}
                       </p>
                     </div>
-                    <ExecutionStatusBadge status={ex.status} />
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <ExecutionStatusBadge status={ex.status} />
+                      {isExecutionPotentiallyStale(
+                        ex,
+                        leaseTimeoutSeconds
+                      ) && (
+                        <Badge
+                          variant="amber"
+                          title="Client-side heuristic based on started_at and backend lease_timeout_seconds."
+                          className="text-[10px] font-medium"
+                        >
+                          Potentially stale
+                        </Badge>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 border-t border-ivory-100 pt-2.5">
@@ -366,8 +416,19 @@ export function ExecutionsSection({
                         </span>
                       </p>
                     )}
+                    <p className="text-[11px] text-ink-secondary tabular-nums">
+                      <span className="text-ink-muted">Attempts:</span>{" "}
+                      {formatAttemptCount(ex.attempt_count, ex.max_attempts)}
+                    </p>
+                    {ex.status === "pending" && ex.next_retry_at && (
+                      <p className="text-[11px] text-status-amber tabular-nums">
+                        <span className="text-ink-muted">Next retry:</span>{" "}
+                        {formatAutomationTimestamp(ex.next_retry_at)}
+                      </p>
+                    )}
                     <p className="text-[11px] text-ink-muted tabular-nums">
-                      Created {formatAutomationTimestamp(ex.created_at)}
+                      Created {formatAutomationTimestamp(ex.created_at)} ·
+                      Updated {formatAutomationTimestamp(ex.updated_at)}
                     </p>
                   </div>
 

@@ -9,11 +9,17 @@ import {
   ErrorBlock,
   LoadingBlock,
 } from "@/components/app/state-blocks";
+import { ExecutionSummaryStrip } from "@/components/automations/execution-summary-strip";
 import { ExecutionsSection } from "@/components/automations/executions-section";
+import { ReadinessStatusBar } from "@/components/automations/readiness-status-bar";
 import { RunWorkflowSheet } from "@/components/automations/run-workflow-sheet";
 import { WorkflowFormSheet } from "@/components/automations/workflow-form-sheet";
 import { WorkflowsSection } from "@/components/automations/workflows-section";
 import { ApiError, backendApi } from "@/lib/api-client";
+import {
+  fetchExecutionSummary,
+  fetchReadiness,
+} from "@/lib/automations-api";
 import type { MemberRole, TeamMemberListResponse } from "@/types/api";
 import {
   AUTOMATION_EXECUTION_STATUSES,
@@ -21,9 +27,11 @@ import {
   type AutomationExecutionListResponse,
   type AutomationExecutionResponse,
   type AutomationExecutionStatus,
+  type AutomationExecutionSummaryResponse,
   type AutomationTriggerType,
   type AutomationWorkflowListResponse,
   type AutomationWorkflowResponse,
+  type ReadinessResponse,
 } from "@/types/automations";
 import { cn } from "@/lib/utils";
 
@@ -158,6 +166,23 @@ export function AutomationsWorkspace({
     number | null
   >(null);
 
+  // Org-scoped summary & system readiness (fetched only on executions tab)
+  const [summary, setSummary] =
+    React.useState<AutomationExecutionSummaryResponse | null>(null);
+  const [loadingSummary, setLoadingSummary] = React.useState(false);
+  const [summaryError, setSummaryError] = React.useState<string | null>(null);
+
+  const [readiness, setReadiness] = React.useState<ReadinessResponse | null>(
+    null
+  );
+  const [readinessHttpStatus, setReadinessHttpStatus] = React.useState<
+    number | null
+  >(null);
+  const [loadingReadiness, setLoadingReadiness] = React.useState(false);
+  const [readinessError, setReadinessError] = React.useState<string | null>(
+    null
+  );
+
   // Lookup caches (up to 100 workflows + fallback fetched workflows + members email map)
   const [workflowOptions, setWorkflowOptions] = React.useState<
     AutomationWorkflowResponse[]
@@ -189,12 +214,16 @@ export function AutomationsWorkspace({
   // Request identity & abort controllers
   const workflowsReqIdRef = React.useRef(0);
   const executionsReqIdRef = React.useRef(0);
+  const summaryReqIdRef = React.useRef(0);
+  const readinessReqIdRef = React.useRef(0);
   const lookupReqIdRef = React.useRef(0);
   const membersReqIdRef = React.useRef(0);
   const mutationSeqRef = React.useRef(0);
   const fallbackGenRef = React.useRef(0);
   const workflowsAbortRef = React.useRef<AbortController | null>(null);
   const executionsAbortRef = React.useRef<AbortController | null>(null);
+  const summaryAbortRef = React.useRef<AbortController | null>(null);
+  const readinessAbortRef = React.useRef<AbortController | null>(null);
   const lookupAbortRef = React.useRef<AbortController | null>(null);
   const membersAbortRef = React.useRef<AbortController | null>(null);
   const fallbackAbortMapRef = React.useRef<Map<string, AbortController>>(new Map());
@@ -224,6 +253,8 @@ export function AutomationsWorkspace({
       prevOrgIdRef.current = organizationId;
       workflowsAbortRef.current?.abort();
       executionsAbortRef.current?.abort();
+      summaryAbortRef.current?.abort();
+      readinessAbortRef.current?.abort();
       lookupAbortRef.current?.abort();
       membersAbortRef.current?.abort();
       for (const ctrl of fallbackAbortMapRef.current.values()) {
@@ -235,6 +266,8 @@ export function AutomationsWorkspace({
       fallbackGenRef.current += 1;
       workflowsReqIdRef.current += 1;
       executionsReqIdRef.current += 1;
+      summaryReqIdRef.current += 1;
+      readinessReqIdRef.current += 1;
       lookupReqIdRef.current += 1;
       membersReqIdRef.current += 1;
       mutationSeqRef.current += 1;
@@ -247,6 +280,9 @@ export function AutomationsWorkspace({
       setExecutionsTotal(0);
       setExecutionsError(null);
       setExecutionsErrorStatus(null);
+      setSummary(null);
+      setSummaryError(null);
+      setLoadingSummary(false);
       setWorkflowOptions([]);
       setWorkflowLookupTruncated(false);
       setExtraWorkflows({});
@@ -295,6 +331,8 @@ export function AutomationsWorkspace({
     return () => {
       workflowsAbortRef.current?.abort();
       executionsAbortRef.current?.abort();
+      summaryAbortRef.current?.abort();
+      readinessAbortRef.current?.abort();
       lookupAbortRef.current?.abort();
       membersAbortRef.current?.abort();
       for (const ctrl of fallbackAbortMap.values()) {
@@ -445,7 +483,75 @@ export function AutomationsWorkspace({
     void fetchMemberEmails();
   }, [roleReady, fetchWorkflowLookup, fetchMemberEmails]);
 
-  // Tab data fetch
+  const loadSummary = React.useCallback(async () => {
+    summaryAbortRef.current?.abort();
+    const controller = new AbortController();
+    summaryAbortRef.current = controller;
+    const reqId = ++summaryReqIdRef.current;
+    const reqOrgId = organizationId;
+
+    setLoadingSummary(true);
+    setSummaryError(null);
+    try {
+      const res = await fetchExecutionSummary(reqOrgId, controller.signal);
+      if (
+        controller.signal.aborted ||
+        reqId !== summaryReqIdRef.current ||
+        orgIdRef.current !== reqOrgId
+      ) {
+        return;
+      }
+      setSummary(res);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (reqId !== summaryReqIdRef.current || orgIdRef.current !== reqOrgId) {
+        return;
+      }
+      setSummaryError(
+        err instanceof ApiError
+          ? err.message
+          : "Unable to load execution summary right now."
+      );
+    } finally {
+      if (reqId === summaryReqIdRef.current && orgIdRef.current === reqOrgId) {
+        setLoadingSummary(false);
+      }
+    }
+  }, [organizationId]);
+
+  const loadReadiness = React.useCallback(async () => {
+    readinessAbortRef.current?.abort();
+    const controller = new AbortController();
+    readinessAbortRef.current = controller;
+    const reqId = ++readinessReqIdRef.current;
+
+    setLoadingReadiness(true);
+    setReadinessError(null);
+    try {
+      const res = await fetchReadiness(controller.signal);
+      if (controller.signal.aborted || reqId !== readinessReqIdRef.current) {
+        return;
+      }
+      setReadiness(res.data);
+      setReadinessHttpStatus(res.httpStatus);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (reqId !== readinessReqIdRef.current) return;
+      setReadiness(null);
+      setReadinessHttpStatus(null);
+      setReadinessError(
+        err instanceof ApiError
+          ? err.message
+          : "Unable to verify readiness."
+      );
+    } finally {
+      if (reqId === readinessReqIdRef.current) {
+        setLoadingReadiness(false);
+      }
+    }
+  }, []);
+
+  // Tab data fetch (filters & pagination re-fetch list only, not org summary/readiness)
   React.useEffect(() => {
     if (!roleReady) return;
     if (activeTab === "workflows") {
@@ -454,6 +560,14 @@ export function AutomationsWorkspace({
       void fetchExecutions();
     }
   }, [roleReady, activeTab, fetchWorkflows, fetchExecutions]);
+
+  React.useEffect(() => {
+    if (!roleReady || activeTab !== "executions" || awaitingOrgUrlCleanup) {
+      return;
+    }
+    void loadSummary();
+    void loadReadiness();
+  }, [roleReady, activeTab, awaitingOrgUrlCleanup, loadSummary, loadReadiness]);
 
   const workflowMap = React.useMemo(() => {
     const map = new Map<string, AutomationWorkflowResponse>();
@@ -637,11 +751,11 @@ export function AutomationsWorkspace({
       <div className="flex items-start gap-2.5 rounded-xl border border-ivory-300 bg-ivory-50/80 px-4 py-3 text-xs leading-relaxed text-ink-secondary">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" />
         <p>
-          Workflow definitions, manual execution requests, approval decisions, and audit logs are connected to the live backend.{" "}
+          Workflow definitions, manual execution requests, background runner execution, approval decisions, and audit logs are connected to the live backend.{" "}
           <strong className="font-medium text-navy-900">
             Current server limitations:
           </strong>{" "}
-          no background runner yet executes queued <code className="rounded bg-ivory-100 px-1 py-0.5">pending</code> runs, automatic event dispatch is not yet wired, and scheduled trigger persistence requires a backend commit fix.
+          automatic business-event dispatch is not yet wired, and outbound SMTP notification delivery stays disabled by default (<code className="rounded bg-ivory-100 px-1 py-0.5">AUTOMATION_NOTIFICATIONS_ENABLED=false</code>).
         </p>
       </div>
 
@@ -791,43 +905,65 @@ export function AutomationsWorkspace({
           }}
         />
       ) : (
-        <ExecutionsSection
-          executions={executions}
-          total={executionsTotal}
-          page={urlPage}
-          pageSize={PAGE_SIZE}
-          loading={loadingExecutions}
-          error={executionsError}
-          errorStatus={executionsErrorStatus}
-          workflowFilterId={urlWorkflowId}
-          statusFilter={urlStatus}
-          workflowOptions={workflowOptions}
-          workflowLookupTruncated={workflowLookupTruncated}
-          workflowMap={workflowMap}
-          memberEmailMap={memberEmailMap}
-          canManage={canManage}
-          hasActiveWorkflows={hasActiveWorkflows}
-          onWorkflowFilterChange={(workflowId) =>
-            updateUrl({ workflow_id: workflowId || null, page: null })
-          }
-          onStatusFilterChange={(status) =>
-            updateUrl({ status: status || null, page: null })
-          }
-          onClearFilters={() =>
-            updateUrl({ workflow_id: null, status: null, page: null })
-          }
-          onPageChange={(nextPage) =>
-            updateUrl({ page: nextPage > 1 ? String(nextPage) : null })
-          }
-          onRefresh={() => {
-            void fetchExecutions();
-            void fetchWorkflowLookup();
-          }}
-          onRunWorkflow={() => {
-            setRunLockedWorkflow(null);
-            setRunSheetOpen(true);
-          }}
-        />
+        <div className="space-y-4">
+          <ReadinessStatusBar
+            readiness={readiness}
+            httpStatus={readinessHttpStatus}
+            loading={loadingReadiness}
+            error={readinessError}
+            onRefresh={() => {
+              void loadReadiness();
+            }}
+          />
+          <ExecutionSummaryStrip
+            summary={summary}
+            loading={loadingSummary}
+            error={summaryError}
+            onRetry={() => {
+              void loadSummary();
+            }}
+          />
+          <ExecutionsSection
+            executions={executions}
+            total={executionsTotal}
+            page={urlPage}
+            pageSize={PAGE_SIZE}
+            loading={loadingExecutions}
+            error={executionsError}
+            errorStatus={executionsErrorStatus}
+            workflowFilterId={urlWorkflowId}
+            statusFilter={urlStatus}
+            workflowOptions={workflowOptions}
+            workflowLookupTruncated={workflowLookupTruncated}
+            workflowMap={workflowMap}
+            memberEmailMap={memberEmailMap}
+            canManage={canManage}
+            hasActiveWorkflows={hasActiveWorkflows}
+            leaseTimeoutSeconds={summary?.lease_timeout_seconds ?? null}
+            onWorkflowFilterChange={(workflowId) =>
+              updateUrl({ workflow_id: workflowId || null, page: null })
+            }
+            onStatusFilterChange={(status) =>
+              updateUrl({ status: status || null, page: null })
+            }
+            onClearFilters={() =>
+              updateUrl({ workflow_id: null, status: null, page: null })
+            }
+            onPageChange={(nextPage) =>
+              updateUrl({ page: nextPage > 1 ? String(nextPage) : null })
+            }
+            onRefresh={() => {
+              void fetchExecutions();
+              void fetchWorkflowLookup();
+              void loadSummary();
+              void loadReadiness();
+            }}
+            onRunWorkflow={() => {
+              setRunLockedWorkflow(null);
+              setRunSheetOpen(true);
+            }}
+          />
+        </div>
       )}
 
       {/* Sheets & Dialogs */}
@@ -881,6 +1017,7 @@ export function AutomationsWorkspace({
           );
           if (alreadyOnCleanExecutions) {
             void fetchExecutions();
+            void loadSummary();
           }
         }}
       />

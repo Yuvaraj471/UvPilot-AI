@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Info,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   XCircle,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import {
   LogLevelBadge,
   RiskLevelBadge,
 } from "@/components/automations/automation-badges";
+import { ExecutionActionDialog } from "@/components/automations/execution-action-dialog";
 import { RejectExecutionDialog } from "@/components/automations/reject-execution-dialog";
 import { ConfirmDialog } from "@/components/crm/crm-badges";
 import { CrmPagination } from "@/components/crm/crm-pagination";
@@ -33,8 +35,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiError, backendApi } from "@/lib/api-client";
 import {
+  cancelAutomationExecution,
+  retryAutomationExecution,
+} from "@/lib/automations-api";
+import {
+  canCancelExecution,
+  canRetryExecution,
+  formatAttemptCount,
   formatAutomationTimestamp,
   formatJsonPretty,
+  getManualRetryGuidance,
   shortId,
 } from "@/lib/automation-helpers";
 import type { TeamMemberListResponse } from "@/types/api";
@@ -116,6 +126,10 @@ export default function ExecutionDetailPage() {
   const [approveError, setApproveError] = React.useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = React.useState(false);
   const [rejectError, setRejectError] = React.useState<string | null>(null);
+  const [cancelOpen, setCancelOpen] = React.useState(false);
+  const [cancelError, setCancelError] = React.useState<string | null>(null);
+  const [retryOpen, setRetryOpen] = React.useState(false);
+  const [retryError, setRetryError] = React.useState<string | null>(null);
   const [deciding, setDeciding] = React.useState(false);
 
   const exReqIdRef = React.useRef(0);
@@ -170,6 +184,10 @@ export default function ExecutionDetailPage() {
       setApproveError(null);
       setRejectOpen(false);
       setRejectError(null);
+      setCancelOpen(false);
+      setCancelError(null);
+      setRetryOpen(false);
+      setRetryError(null);
       setDeciding(false);
     }
   }, [organizationId, executionId]);
@@ -183,6 +201,10 @@ export default function ExecutionDetailPage() {
       setApproveError(null);
       setRejectOpen(false);
       setRejectError(null);
+      setCancelOpen(false);
+      setCancelError(null);
+      setRetryOpen(false);
+      setRetryError(null);
       setDeciding(false);
     }
   }, [canManage]);
@@ -326,7 +348,7 @@ export default function ExecutionDetailPage() {
 
   function handleDecisionForbidden(
     message: string,
-    action: "approve" | "reject"
+    action: "approve" | "reject" | "cancel" | "retry"
   ) {
     const isSelfApproval = action === "approve" && /own execution/i.test(message);
     if (isSelfApproval) {
@@ -337,6 +359,10 @@ export default function ExecutionDetailPage() {
     setApproveError(null);
     setRejectOpen(false);
     setRejectError(null);
+    setCancelOpen(false);
+    setCancelError(null);
+    setRetryOpen(false);
+    setRetryError(null);
     setDeciding(false);
     if (!roleReverifyTriggeredRef.current && !loadingRole) {
       roleReverifyTriggeredRef.current = true;
@@ -465,6 +491,142 @@ export default function ExecutionDetailPage() {
     }
   }
 
+  async function handleConfirmCancel(reason: string | null) {
+    if (
+      !organizationId ||
+      !execution ||
+      !canManage ||
+      deciding ||
+      !canCancelExecution(execution)
+    ) {
+      return;
+    }
+    const reqOrgId = organizationId;
+    const reqExecutionId = execution.id;
+    const reqSeq = ++mutationSeqRef.current;
+
+    const isStillCurrent = () =>
+      mutationSeqRef.current === reqSeq &&
+      orgIdRef.current === reqOrgId &&
+      executionIdRef.current === reqExecutionId;
+
+    setCancelError(null);
+    setNotice(null);
+    setPermissionNotice(null);
+    setDeciding(true);
+    try {
+      const updated = await cancelAutomationExecution(
+        reqExecutionId,
+        reqOrgId,
+        reason
+      );
+      if (!isStillCurrent() || !canManageRef.current) return;
+      roleReverifyTriggeredRef.current = false;
+      setExecution(updated);
+      setCancelOpen(false);
+      setNotice(
+        "Execution cancelled. The cancellation has been recorded in the audit log."
+      );
+      if (logsPage === 1) {
+        void fetchLogs();
+      } else {
+        setLogsPage(1);
+      }
+    } catch (err) {
+      if (!isStillCurrent()) return;
+      if (err instanceof ApiError && err.status === 403) {
+        handleDecisionForbidden(err.message, "cancel");
+      } else if (err instanceof ApiError && err.status === 409) {
+        setCancelOpen(false);
+        setCancelError(null);
+        setPermissionNotice(
+          `${err.message} Refreshing execution details to show the latest status.`
+        );
+        void fetchExecution();
+        void fetchLogs();
+      } else {
+        setCancelError(
+          err instanceof ApiError
+            ? err.message
+            : "Unable to cancel this execution."
+        );
+      }
+    } finally {
+      if (isStillCurrent()) {
+        setDeciding(false);
+      }
+    }
+  }
+
+  async function handleConfirmRetry(reason: string | null) {
+    if (
+      !organizationId ||
+      !execution ||
+      !canManage ||
+      deciding ||
+      !canRetryExecution(execution)
+    ) {
+      return;
+    }
+    const reqOrgId = organizationId;
+    const reqExecutionId = execution.id;
+    const reqSeq = ++mutationSeqRef.current;
+
+    const isStillCurrent = () =>
+      mutationSeqRef.current === reqSeq &&
+      orgIdRef.current === reqOrgId &&
+      executionIdRef.current === reqExecutionId;
+
+    setRetryError(null);
+    setNotice(null);
+    setPermissionNotice(null);
+    setDeciding(true);
+    try {
+      const updated = await retryAutomationExecution(
+        reqExecutionId,
+        reqOrgId,
+        reason
+      );
+      if (!isStillCurrent() || !canManageRef.current) return;
+      roleReverifyTriggeredRef.current = false;
+      setExecution(updated);
+      setRetryOpen(false);
+      setNotice(
+        updated.status === "awaiting_approval"
+          ? "Execution queued for manual retry with attempts reset. Previous approval was cleared—it is now awaiting approval before it can run."
+          : "Execution queued for manual retry with attempts reset. It is now pending for the next runner cycle."
+      );
+      if (logsPage === 1) {
+        void fetchLogs();
+      } else {
+        setLogsPage(1);
+      }
+    } catch (err) {
+      if (!isStillCurrent()) return;
+      if (err instanceof ApiError && err.status === 403) {
+        handleDecisionForbidden(err.message, "retry");
+      } else if (err instanceof ApiError && err.status === 409) {
+        setRetryOpen(false);
+        setRetryError(null);
+        setPermissionNotice(
+          `${err.message} Refreshing execution details to show the latest status.`
+        );
+        void fetchExecution();
+        void fetchLogs();
+      } else {
+        setRetryError(
+          err instanceof ApiError
+            ? err.message
+            : "Unable to retry this execution."
+        );
+      }
+    } finally {
+      if (isStillCurrent()) {
+        setDeciding(false);
+      }
+    }
+  }
+
   function resolveUserLabel(userId: string | null): string {
     if (!userId) return "Scheduler / Event";
     return memberEmailMap.get(userId) ?? shortId(userId);
@@ -513,6 +675,9 @@ export default function ExecutionDetailPage() {
     execution !== null &&
     execution.requested_by !== null &&
     execution.requested_by === user.id;
+
+  const canShowCancel = canManage && canCancelExecution(execution);
+  const canShowRetry = canManage && canRetryExecution(execution);
 
   return (
     <div className="space-y-6">
@@ -725,14 +890,80 @@ export default function ExecutionDetailPage() {
             <div className="flex items-start gap-2.5 rounded-xl border border-ivory-300 bg-ivory-50/80 px-4 py-3 text-xs leading-relaxed text-ink-secondary">
               <Info className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" />
               <p>
-                This execution is queued in{" "}
-                <code className="rounded bg-ivory-100 px-1 py-0.5">pending</code>{" "}
-                status. A background execution runner is not yet active on the server, so it will not automatically transition to{" "}
-                <code className="rounded bg-ivory-100 px-1 py-0.5">running</code>{" "}
-                or{" "}
-                <code className="rounded bg-ivory-100 px-1 py-0.5">completed</code>.
+                {execution.next_retry_at ? (
+                  <>
+                    This execution is waiting for its scheduled retry at{" "}
+                    <strong className="font-medium text-navy-900 tabular-nums">
+                      {formatAutomationTimestamp(execution.next_retry_at)}
+                    </strong>
+                    . The background runner will claim it on the next cycle after that time.
+                  </>
+                ) : (
+                  <>
+                    This execution is queued in{" "}
+                    <code className="rounded bg-ivory-100 px-1 py-0.5">
+                      pending
+                    </code>{" "}
+                    status and is eligible for the background execution runner on its next cycle.
+                  </>
+                )}
               </p>
             </div>
+          )}
+
+          {/* Administrative Controls (Cancel / Manual Retry) */}
+          {(canShowCancel || canShowRetry) && (
+            <section
+              aria-label="Execution controls"
+              className="flex flex-col gap-3 rounded-xl border border-ivory-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+            >
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-navy-900">
+                  Administrative Controls
+                </h2>
+                <p className="mt-0.5 text-xs text-ink-secondary">
+                  {canShowRetry
+                    ? execution.requires_approval
+                      ? "Manually retry this failed execution. Previous approval will be cleared and re-approval will be required."
+                      : "Manually retry this failed execution to reset attempts and return it to pending."
+                    : "Cancel this unstarted execution to prevent it from running."}
+                </p>
+              </div>
+              <div className="flex flex-col gap-2 sm:shrink-0 sm:flex-row">
+                {canShowCancel && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={deciding}
+                    onClick={() => {
+                      if (!canManage || !canCancelExecution(execution)) return;
+                      setCancelError(null);
+                      setCancelOpen(true);
+                    }}
+                    className="h-10 w-full border-status-crimson/35 text-status-crimson hover:bg-status-crimson-soft sm:w-auto"
+                  >
+                    <XCircle className="h-4 w-4" />
+                    Cancel execution
+                  </Button>
+                )}
+                {canShowRetry && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={deciding}
+                    onClick={() => {
+                      if (!canManage || !canRetryExecution(execution)) return;
+                      setRetryError(null);
+                      setRetryOpen(true);
+                    }}
+                    className="h-10 w-full sm:w-auto"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    Retry execution
+                  </Button>
+                )}
+              </div>
+            </section>
           )}
 
           {/* Metadata Grid */}
@@ -783,6 +1014,27 @@ export default function ExecutionDetailPage() {
                 <dt className="text-xs text-ink-muted">Completed / cancelled at</dt>
                 <dd className="mt-1 text-xs font-medium text-navy-900 tabular-nums">
                   {formatAutomationTimestamp(execution.completed_at)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-ink-muted">Attempts</dt>
+                <dd className="mt-1 text-xs font-medium text-navy-900 tabular-nums">
+                  {formatAttemptCount(
+                    execution.attempt_count,
+                    execution.max_attempts
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-ink-muted">Next retry at</dt>
+                <dd className="mt-1 text-xs font-medium text-navy-900 tabular-nums">
+                  {formatAutomationTimestamp(execution.next_retry_at)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-ink-muted">Last updated</dt>
+                <dd className="mt-1 text-xs font-medium text-navy-900 tabular-nums">
+                  {formatAutomationTimestamp(execution.updated_at)}
                 </dd>
               </div>
             </dl>
@@ -937,6 +1189,47 @@ export default function ExecutionDetailPage() {
             busy={deciding}
             error={rejectError}
             onConfirm={handleConfirmReject}
+          />
+
+          <ExecutionActionDialog
+            open={cancelOpen}
+            onOpenChange={(next) => {
+              if (!next) {
+                setCancelOpen(false);
+                setCancelError(null);
+              }
+            }}
+            title="Cancel this execution?"
+            description="Cancelling prevents this execution from proceeding and records your decision in the audit log."
+            reasonLabel="Cancellation reason"
+            reasonPlaceholder="Optional note explaining why this execution is being cancelled"
+            confirmLabel="Cancel execution"
+            confirmBusyLabel="Cancelling..."
+            confirmVariant="destructive"
+            busy={deciding}
+            error={cancelError}
+            onConfirm={handleConfirmCancel}
+          />
+
+          <ExecutionActionDialog
+            open={retryOpen}
+            onOpenChange={(next) => {
+              if (!next) {
+                setRetryOpen(false);
+                setRetryError(null);
+              }
+            }}
+            title="Retry this failed execution?"
+            description="This reuses the existing execution record with its original workflow configuration snapshot and starts a fresh retry cycle."
+            guidance={getManualRetryGuidance(execution)}
+            guidanceTone={execution.requires_approval ? "warning" : "info"}
+            reasonLabel="Retry reason"
+            reasonPlaceholder="Optional note explaining why this execution is being retried"
+            confirmLabel="Retry execution"
+            confirmBusyLabel="Retrying..."
+            busy={deciding}
+            error={retryError}
+            onConfirm={handleConfirmRetry}
           />
         </>
       ) : null}
