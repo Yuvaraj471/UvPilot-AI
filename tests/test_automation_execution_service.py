@@ -1,7 +1,8 @@
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -18,14 +19,18 @@ from app.schemas.automation_workflow import AutomationWorkflowCreate
 from app.schemas.business_event import BusinessEvent
 from app.services.automation_execution_service import (
     approve_automation_execution,
+    cancel_automation_execution,
     create_automation_execution,
     create_automation_execution_log,
     get_automation_execution,
     list_automation_execution_logs,
     list_automation_executions,
     reject_automation_execution,
+    retry_automation_execution,
     update_automation_execution_status,
 )
+from app.services.automation_executors import ActionExecutorRegistry, ExecutionResult
+from app.services.automation_runner_service import run_pending_executions
 from app.services.automation_workflow_service import create_automation_workflow
 from app.services.event_trigger_service import dispatch_business_event
 
@@ -1905,3 +1910,529 @@ def test_dispatch_business_event_skips_unexpected_action_fields(
         assert dispatch_business_event(db, event_data) == []
     finally:
         db.close()
+
+
+# --- Admin cancellation & manual retry (M10.5.3) ---
+
+
+def _logs_ordered(db, execution_id):
+    return list(
+        db.scalars(
+            select(AutomationExecutionLog)
+            .where(AutomationExecutionLog.execution_id == execution_id)
+            .order_by(AutomationExecutionLog.created_at.asc())
+        ).all()
+    )
+
+
+@pytest.mark.parametrize("initial_status", ["pending", "awaiting_approval"])
+def test_cancel_automation_execution_allows_unstarted_statuses(
+    test_db,
+    automation_context,
+    initial_status,
+):
+    db = test_db()
+    try:
+        action = (
+            "send_notification" if initial_status == "awaiting_approval" else "read_business_data"
+        )
+        workflow = _create_workflow(db, automation_context, action=action)
+        execution = _create_execution(db, automation_context, workflow)
+        assert execution.status == initial_status
+
+        cancelled = cancel_automation_execution(
+            db,
+            automation_context["organization_id"],
+            execution.id,
+            automation_context["user_id"],
+            reason="Paused by owner.",
+        )
+
+        assert cancelled.status == "cancelled"
+        assert cancelled.completed_at is not None
+        assert cancelled.next_retry_at is None
+        assert cancelled.locked_at is None
+        assert cancelled.locked_by is None
+
+        logs = _logs_ordered(db, execution.id)
+        assert len(logs) == 1
+        assert logs[0].step_name == "cancellation"
+        assert logs[0].log_level == "warning"
+        assert logs[0].details == {
+            "cancelled_by": str(automation_context["user_id"]),
+            "previous_status": initial_status,
+            "reason": "Paused by owner.",
+        }
+
+        # Repeated cancellation returns conflict deterministically.
+        with pytest.raises(ValueError, match="already cancelled"):
+            cancel_automation_execution(
+                db,
+                automation_context["organization_id"],
+                execution.id,
+                automation_context["user_id"],
+            )
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("blocked_status", ["running", "completed", "failed"])
+def test_cancel_automation_execution_rejects_non_cancellable_statuses(
+    test_db,
+    automation_context,
+    blocked_status,
+):
+    db = test_db()
+    try:
+        workflow = _create_workflow(db, automation_context, action="read_business_data")
+        execution = _create_execution(db, automation_context, workflow)
+        execution.status = blocked_status
+        if blocked_status == "running":
+            execution.locked_at = datetime.now(UTC)
+            execution.locked_by = "active-worker"
+        elif blocked_status == "completed":
+            execution.completed_at = datetime.now(UTC)
+        elif blocked_status == "failed":
+            execution.completed_at = datetime.now(UTC)
+            execution.error_message = "Failed previously."
+        db.commit()
+
+        with pytest.raises(ValueError):
+            cancel_automation_execution(
+                db,
+                automation_context["organization_id"],
+                execution.id,
+                automation_context["user_id"],
+            )
+
+        reloaded = db.get(AutomationExecution, execution.id)
+        assert reloaded.status == blocked_status
+        if blocked_status == "running":
+            assert reloaded.locked_by == "active-worker"
+        assert _logs_ordered(db, execution.id) == []
+    finally:
+        db.close()
+
+
+def test_cancel_automation_execution_isolates_org_checks_role_and_race(
+    test_db,
+    automation_context,
+    monkeypatch,
+):
+    db = test_db()
+    try:
+        workflow = _create_workflow(db, automation_context, action="read_business_data")
+        execution = _create_execution(db, automation_context, workflow)
+        exec_id = execution.id
+
+        # Staff cannot cancel.
+        staff = _create_member(db, automation_context, "staff", "cancel-staff@example.com")
+        with pytest.raises(PermissionError):
+            cancel_automation_execution(
+                db,
+                automation_context["organization_id"],
+                exec_id,
+                staff.id,
+            )
+
+        # Cross-organization isolation.
+        other_org = Organization(name="Other Cancel Org", email="other-cancel@example.com")
+        other_owner = User(
+            email="other-cancel-owner@example.com", is_active=True, is_email_verified=True
+        )
+        db.add_all([other_org, other_owner])
+        db.flush()
+        db.add(
+            OrganizationMembership(
+                organization_id=other_org.id,
+                user_id=other_owner.id,
+                role="owner",
+                is_active=True,
+            )
+        )
+        db.commit()
+        with pytest.raises(LookupError):
+            cancel_automation_execution(db, other_org.id, exec_id, other_owner.id)
+
+        # Concurrent state transition (worker claimed row before conditional UPDATE).
+        original_execute = db.execute
+
+        def race_execute(statement, *args, **kwargs):
+            if str(statement).startswith("UPDATE automation_executions"):
+                other_session = test_db()
+                try:
+                    target = other_session.get(AutomationExecution, exec_id)
+                    target.status = "running"
+                    target.locked_at = datetime.now(UTC)
+                    target.locked_by = "worker-won-race"
+                    other_session.commit()
+                finally:
+                    other_session.close()
+            return original_execute(statement, *args, **kwargs)
+
+        db.execute = race_execute  # type: ignore[method-assign]
+        with pytest.raises(ValueError, match="state changed"):
+            cancel_automation_execution(
+                db,
+                automation_context["organization_id"],
+                exec_id,
+                automation_context["user_id"],
+            )
+        db.execute = original_execute  # type: ignore[method-assign]
+    finally:
+        db.close()
+
+    verify = test_db()
+    try:
+        reloaded = verify.get(AutomationExecution, exec_id)
+        assert reloaded.status == "running"
+        assert reloaded.locked_by == "worker-won-race"
+        assert _logs_ordered(verify, exec_id) == []
+    finally:
+        verify.close()
+
+
+def test_cancel_automation_execution_rejects_concurrent_approval_transition(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+    try:
+        workflow = _create_workflow(db, automation_context, action="send_notification")
+        manager = _create_member(db, automation_context, "manager", "cancel-race-mgr@example.com")
+        manager_id = manager.id
+        execution = _create_execution(db, automation_context, workflow)
+        exec_id = execution.id
+        assert execution.status == "awaiting_approval"
+
+        original_execute = db.execute
+
+        def approve_before_cancel_update(statement, *args, **kwargs):
+            if str(statement).startswith("UPDATE automation_executions"):
+                other_session = test_db()
+                try:
+                    target = other_session.get(AutomationExecution, exec_id)
+                    target.status = "pending"
+                    target.approved_by = manager_id
+                    target.approved_at = datetime.now(UTC)
+                    other_session.commit()
+                finally:
+                    other_session.close()
+            return original_execute(statement, *args, **kwargs)
+
+        db.execute = approve_before_cancel_update  # type: ignore[method-assign]
+        with pytest.raises(ValueError, match="state changed"):
+            cancel_automation_execution(
+                db,
+                automation_context["organization_id"],
+                exec_id,
+                automation_context["user_id"],
+            )
+        db.execute = original_execute  # type: ignore[method-assign]
+    finally:
+        db.close()
+
+    verify = test_db()
+    try:
+        reloaded = verify.get(AutomationExecution, exec_id)
+        assert reloaded.status == "pending"
+        assert reloaded.approved_by == manager_id
+        assert reloaded.approved_at is not None
+        assert _logs_ordered(verify, exec_id) == []
+    finally:
+        verify.close()
+
+
+def test_cancel_automation_execution_rolls_back_on_audit_log_failure(
+    test_db,
+    automation_context,
+    monkeypatch,
+):
+    db = test_db()
+    try:
+        workflow = _create_workflow(db, automation_context, action="read_business_data")
+        execution = _create_execution(db, automation_context, workflow)
+        exec_id = execution.id
+
+        def failing_add(obj):
+            raise RuntimeError("log insert failed")
+
+        monkeypatch.setattr(db, "add", failing_add)
+        with pytest.raises(RuntimeError, match="log insert failed"):
+            cancel_automation_execution(
+                db,
+                automation_context["organization_id"],
+                exec_id,
+                automation_context["user_id"],
+            )
+    finally:
+        db.close()
+
+    verify = test_db()
+    try:
+        reloaded = verify.get(AutomationExecution, exec_id)
+        assert reloaded.status == "pending"
+        assert reloaded.completed_at is None
+        assert _logs_ordered(verify, exec_id) == []
+    finally:
+        verify.close()
+
+
+def test_retry_automation_execution_preserves_snapshot_and_resets_cycle(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+    try:
+        workflow = _create_workflow(db, automation_context, action="read_business_data")
+        execution = _create_execution(db, automation_context, workflow)
+        original_snapshot = dict(execution.action_snapshot)
+        execution.status = "failed"
+        execution.attempt_count = 3
+        execution.next_retry_at = datetime.now(UTC)
+        execution.started_at = datetime.now(UTC)
+        execution.completed_at = datetime.now(UTC)
+        execution.error_message = "Transient retries exhausted."
+        db.commit()
+
+        retried = retry_automation_execution(
+            db,
+            automation_context["organization_id"],
+            execution.id,
+            automation_context["user_id"],
+            reason="Upstream restored.",
+        )
+
+        assert retried.status == "pending"
+        assert retried.attempt_count == 0
+        assert retried.max_attempts == 3
+        assert retried.next_retry_at is None
+        assert retried.locked_at is None
+        assert retried.locked_by is None
+        assert retried.started_at is None
+        assert retried.completed_at is None
+        assert retried.error_message is None
+        assert retried.output_data is None
+        assert retried.action_snapshot == original_snapshot
+        assert retried.organization_id == automation_context["organization_id"]
+        assert retried.workflow_id == workflow.id
+
+        logs = _logs_ordered(db, execution.id)
+        assert logs[-1].step_name == "manual_retry"
+        assert logs[-1].log_level == "info"
+        assert logs[-1].details == {
+            "retried_by": str(automation_context["user_id"]),
+            "previous_status": "failed",
+            "previous_attempt_count": 3,
+            "new_status": "pending",
+            "requires_approval": False,
+            "reason": "Upstream restored.",
+        }
+        exec_id = execution.id
+    finally:
+        db.close()
+
+    # Runner claims and completes the retried approval-free execution normally.
+    class _StubRead:
+        action_name = "read_business_data"
+
+        def execute(self, ctx, cfg):
+            return ExecutionResult(message="Retried ok.", data={"ok": True})
+
+    registry = ActionExecutorRegistry()
+    registry.register(_StubRead())
+    summary = run_pending_executions(
+        session_factory=test_db, registry=registry, worker_id="w-retry"
+    )
+    assert summary.claimed_count == 1 and summary.completed_count == 1
+
+    verify = test_db()
+    try:
+        reloaded = verify.get(AutomationExecution, exec_id)
+        assert reloaded.status == "completed"
+        assert reloaded.attempt_count == 1
+    finally:
+        verify.close()
+
+
+def test_retry_approval_required_execution_returns_to_awaiting_approval(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+    try:
+        workflow = _create_workflow(db, automation_context, action="send_notification")
+        manager = _create_member(db, automation_context, "manager", "retry-mgr@example.com")
+        execution = _create_execution(db, automation_context, workflow)
+        approve_automation_execution(
+            db,
+            automation_context["organization_id"],
+            execution.id,
+            manager.id,
+        )
+        execution.status = "failed"
+        execution.attempt_count = 3
+        execution.completed_at = datetime.now(UTC)
+        execution.error_message = "SMTP failed."
+        db.commit()
+
+        retried = retry_automation_execution(
+            db,
+            automation_context["organization_id"],
+            execution.id,
+            manager.id,
+        )
+        assert retried.status == "awaiting_approval"
+        assert retried.approved_by is None
+        assert retried.approved_at is None
+        assert retried.attempt_count == 0
+        exec_id = execution.id
+        manager_id = manager.id
+    finally:
+        db.close()
+
+    # Runner must NOT claim a retry that is awaiting approval.
+    summary = run_pending_executions(session_factory=test_db, worker_id="w-retry-block")
+    assert summary.claimed_count == 0
+
+    # Once re-approved, runner claims it normally.
+    db = test_db()
+    try:
+        approve_automation_execution(db, automation_context["organization_id"], exec_id, manager_id)
+    finally:
+        db.close()
+
+    class _StubNotify:
+        action_name = "send_notification"
+
+        def execute(self, ctx, cfg):
+            return ExecutionResult(message="Sent after re-approval.", data={"sent": True})
+
+    registry = ActionExecutorRegistry()
+    registry.register(_StubNotify())
+    after = run_pending_executions(
+        session_factory=test_db, registry=registry, worker_id="w-retry-ok"
+    )
+    assert after.claimed_count == 1 and after.completed_count == 1
+
+
+@pytest.mark.parametrize(
+    "invalid_status", ["pending", "awaiting_approval", "running", "completed", "cancelled"]
+)
+def test_retry_automation_execution_rejects_non_failed_statuses(
+    test_db,
+    automation_context,
+    invalid_status,
+):
+    db = test_db()
+    try:
+        workflow = _create_workflow(db, automation_context, action="read_business_data")
+        execution = _create_execution(db, automation_context, workflow)
+        execution.status = invalid_status
+        db.commit()
+
+        with pytest.raises(ValueError, match="Only failed executions can be retried"):
+            retry_automation_execution(
+                db,
+                automation_context["organization_id"],
+                execution.id,
+                automation_context["user_id"],
+            )
+    finally:
+        db.close()
+
+
+def test_retry_automation_execution_checks_race_org_workflow_and_log_atomicity(
+    test_db,
+    automation_context,
+    monkeypatch,
+):
+    db = test_db()
+    try:
+        workflow = _create_workflow(db, automation_context, action="read_business_data")
+        execution = _create_execution(db, automation_context, workflow)
+        exec_id = execution.id
+        execution.status = "failed"
+        execution.attempt_count = 3
+        db.commit()
+
+        # Inactive workflow blocks retry.
+        workflow.is_active = False
+        db.commit()
+        with pytest.raises(ValueError, match="inactive or missing workflow"):
+            retry_automation_execution(
+                db,
+                automation_context["organization_id"],
+                exec_id,
+                automation_context["user_id"],
+            )
+        workflow.is_active = True
+        db.commit()
+
+        # Inactive org blocks retry.
+        org = db.get(Organization, automation_context["organization_id"])
+        org.is_active = False
+        db.commit()
+        with pytest.raises(ValueError, match="inactive organization"):
+            retry_automation_execution(
+                db,
+                automation_context["organization_id"],
+                exec_id,
+                automation_context["user_id"],
+            )
+        org.is_active = True
+        db.commit()
+
+        # Concurrent retry race protection.
+        original_execute = db.execute
+
+        def race_execute(statement, *args, **kwargs):
+            if str(statement).startswith("UPDATE automation_executions"):
+                other_session = test_db()
+                try:
+                    target = other_session.get(AutomationExecution, exec_id)
+                    target.status = "pending"
+                    target.attempt_count = 0
+                    other_session.commit()
+                finally:
+                    other_session.close()
+            return original_execute(statement, *args, **kwargs)
+
+        db.execute = race_execute  # type: ignore[method-assign]
+        with pytest.raises(ValueError, match="state changed"):
+            retry_automation_execution(
+                db,
+                automation_context["organization_id"],
+                exec_id,
+                automation_context["user_id"],
+            )
+        db.execute = original_execute  # type: ignore[method-assign]
+
+        # Reset back to failed and verify audit-log rollback atomicity.
+        row = db.get(AutomationExecution, exec_id)
+        row.status = "failed"
+        row.attempt_count = 2
+        db.commit()
+
+        def failing_add(obj):
+            raise RuntimeError("retry log failed")
+
+        monkeypatch.setattr(db, "add", failing_add)
+        with pytest.raises(RuntimeError, match="retry log failed"):
+            retry_automation_execution(
+                db,
+                automation_context["organization_id"],
+                exec_id,
+                automation_context["user_id"],
+            )
+    finally:
+        db.close()
+
+    verify = test_db()
+    try:
+        reloaded = verify.get(AutomationExecution, exec_id)
+        assert reloaded.status == "failed"
+        assert reloaded.attempt_count == 2
+        assert _logs_ordered(verify, exec_id) == []
+    finally:
+        verify.close()

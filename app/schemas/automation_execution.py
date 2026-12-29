@@ -57,9 +57,13 @@ class AutomationExecutionResponse(BaseModel):
     requires_approval: bool
     approved_by: UUID | None
     approved_at: datetime | None
+    attempt_count: int
+    max_attempts: int
+    next_retry_at: datetime | None
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime
+    updated_at: datetime
 
 
 class AutomationExecutionLogResponse(BaseModel):
@@ -109,3 +113,54 @@ class AutomationExecutionReject(BaseModel):
             raise ValueError("Rejection reason must contain at least 10 characters.")
 
         return value
+
+
+class AutomationExecutionCancel(BaseModel):
+    """Validate optional reason for cancelling an eligible execution."""
+
+    reason: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+
+        normalized = value.strip()
+        return normalized or None
+
+
+class AutomationExecutionRetry(BaseModel):
+    """Validate optional reason for manually retrying a failed execution."""
+
+    reason: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+
+        normalized = value.strip()
+        return normalized or None
+
+
+class AutomationExecutionSummaryResponse(BaseModel):
+    """Aggregate execution counts and operational indicators for one organization."""
+
+    total: int
+    pending: int
+    running: int
+    awaiting_approval: int
+    completed: int
+    failed: int
+    cancelled: int
+    scheduled_retries: int
+    retry_due: int
+    failed_retry_eligible: int
+    exhausted_attempts: int
+    stale_running: int
+    oldest_pending_at: datetime | None
+    oldest_running_at: datetime | None
+    lease_timeout_seconds: int
+    generated_at: datetime

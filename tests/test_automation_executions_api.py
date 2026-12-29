@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -11,6 +12,7 @@ import app.models
 import app.services.auth_service as auth_service
 from app.core.database import Base, get_db
 from app.main import app
+from app.models.automation_execution import AutomationExecution
 from app.models.organization_membership import OrganizationMembership
 from app.services.automation_execution_service import (
     create_automation_execution_log,
@@ -1048,3 +1050,538 @@ def test_approved_execution_cannot_be_approved_again(
     )
 
     assert second_response.status_code == 409
+
+
+def test_execution_response_exposes_retry_and_update_metadata_without_lock_fields(
+    client,
+    monkeypatch,
+    test_db,
+):
+    _, organization, owner_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "observability-owner@example.com",
+        "Observability Organization",
+        "observability-org@example.com",
+    )
+
+    workflow = create_workflow(client, owner_headers)
+    assert workflow.status_code == 201, workflow.text
+
+    created_response = create_execution(client, owner_headers, workflow.json()["id"])
+    assert created_response.status_code == 201, created_response.text
+    created_data = created_response.json()
+    execution_id = UUID(created_data["id"])
+
+    assert created_data["attempt_count"] == 0
+    assert created_data["max_attempts"] == 3
+    assert created_data["next_retry_at"] is None
+    assert datetime.fromisoformat(created_data["updated_at"]) is not None
+    assert "locked_by" not in created_data
+    assert "locked_at" not in created_data
+
+    scheduled_retry = datetime(2026, 12, 29, 14, 30, 0, tzinfo=UTC)
+    lock_time = scheduled_retry - timedelta(minutes=1)
+    updated_time = scheduled_retry - timedelta(seconds=30)
+
+    db = test_db()
+    try:
+        execution = db.get(AutomationExecution, execution_id)
+        assert execution is not None
+        execution.attempt_count = 1
+        execution.max_attempts = 5
+        execution.next_retry_at = scheduled_retry
+        execution.locked_by = "runner-internal-worker-token"
+        execution.locked_at = lock_time
+        execution.updated_at = updated_time
+        db.commit()
+    finally:
+        db.close()
+
+    detail_response = client.get(
+        f"/api/v1/automations/executions/{execution_id}",
+        headers=owner_headers,
+    )
+    assert detail_response.status_code == 200, detail_response.text
+    detail_data = detail_response.json()
+
+    list_response = client.get(
+        "/api/v1/automations/executions",
+        headers=owner_headers,
+    )
+    assert list_response.status_code == 200, list_response.text
+    list_items = list_response.json()["items"]
+    assert len(list_items) == 1
+    list_data = list_items[0]
+
+    for payload in (detail_data, list_data):
+        assert payload["attempt_count"] == 1
+        assert payload["max_attempts"] == 5
+        parsed_retry = datetime.fromisoformat(payload["next_retry_at"])
+        if parsed_retry.tzinfo is None:
+            parsed_retry = parsed_retry.replace(tzinfo=UTC)
+        assert parsed_retry == scheduled_retry
+        parsed_updated = datetime.fromisoformat(payload["updated_at"])
+        if parsed_updated.tzinfo is None:
+            parsed_updated = parsed_updated.replace(tzinfo=UTC)
+        assert parsed_updated == updated_time
+        assert "locked_by" not in payload
+        assert "locked_at" not in payload
+        assert "runner-internal-worker-token" not in str(payload)
+
+
+def test_approve_and_reject_responses_include_observability_metadata(
+    client,
+    monkeypatch,
+    test_db,
+):
+    _, organization, owner_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "approval-obs-owner@example.com",
+        "Approval Observability Org",
+        "approval-obs-org@example.com",
+    )
+
+    workflow = create_workflow(
+        client,
+        owner_headers,
+        workflow_config={
+            "action": "send_notification",
+            "recipient_type": "organization",
+            "subject": "Observability check",
+            "message": "Verify approval and rejection metadata.",
+        },
+    )
+    assert workflow.status_code == 201, workflow.text
+
+    exec_a = create_execution(
+        client,
+        owner_headers,
+        workflow.json()["id"],
+        trigger_event_id="obs-approve",
+    )
+    exec_b = create_execution(
+        client,
+        owner_headers,
+        workflow.json()["id"],
+        trigger_event_id="obs-reject",
+    )
+    assert exec_a.status_code == 201 and exec_b.status_code == 201
+
+    manager_headers = create_authenticated_user(
+        client,
+        monkeypatch,
+        "approval-obs-manager@example.com",
+    )
+    manager_id = UUID(client.get("/api/v1/auth/me", headers=manager_headers).json()["id"])
+    add_organization_member(test_db, organization.json()["id"], manager_id, "manager")
+    manager_org_headers = organization_headers(manager_headers, organization.json()["id"])
+
+    approve_resp = client.post(
+        f"/api/v1/automations/executions/{exec_a.json()['id']}/approve",
+        headers=manager_org_headers,
+    )
+    assert approve_resp.status_code == 200, approve_resp.text
+    approve_data = approve_resp.json()
+    assert approve_data["status"] == "pending"
+    assert approve_data["attempt_count"] == 0
+    assert approve_data["max_attempts"] == 3
+    assert approve_data["next_retry_at"] is None
+    assert datetime.fromisoformat(approve_data["updated_at"]) is not None
+    assert "locked_by" not in approve_data
+    assert "locked_at" not in approve_data
+
+    reject_resp = client.post(
+        f"/api/v1/automations/executions/{exec_b.json()['id']}/reject",
+        json={"reason": "Rejected during observability metadata verification."},
+        headers=manager_org_headers,
+    )
+    assert reject_resp.status_code == 200, reject_resp.text
+    reject_data = reject_resp.json()
+    assert reject_data["status"] == "cancelled"
+    assert reject_data["attempt_count"] == 0
+    assert reject_data["max_attempts"] == 3
+    assert reject_data["next_retry_at"] is None
+    assert datetime.fromisoformat(reject_data["updated_at"]) is not None
+    assert "locked_by" not in reject_data
+    assert "locked_at" not in reject_data
+
+
+def test_cancel_execution_api_flow_rbac_and_isolation(client, monkeypatch, test_db):
+    _, organization, owner_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "cancel-api-owner@example.com",
+        "Cancel API Org",
+        "cancel-api-org@example.com",
+    )
+    _, _, other_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "cancel-api-other@example.com",
+        "Other Cancel API Org",
+        "other-cancel-api-org@example.com",
+    )
+
+    workflow = create_workflow(client, owner_headers)
+    execution_id = create_execution(client, owner_headers, workflow.json()["id"]).json()["id"]
+    endpoint = f"/api/v1/automations/executions/{execution_id}/cancel"
+
+    # Unauthenticated -> 401.
+    assert client.post(endpoint).status_code == 401
+
+    # Staff -> 403.
+    staff_headers = create_authenticated_user(client, monkeypatch, "cancel-api-staff@example.com")
+    staff_id = UUID(client.get("/api/v1/auth/me", headers=staff_headers).json()["id"])
+    add_organization_member(test_db, organization.json()["id"], staff_id, "staff")
+    staff_org_headers = organization_headers(staff_headers, organization.json()["id"])
+    assert client.post(endpoint, headers=staff_org_headers).status_code == 403
+
+    # Cross-org -> 404.
+    assert client.post(endpoint, headers=other_headers).status_code == 404
+
+    # Authorized cancel -> 200 with observability metadata and no lock fields.
+    resp = client.post(endpoint, json={"reason": "No longer needed."}, headers=owner_headers)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["status"] == "cancelled"
+    assert data["attempt_count"] == 0
+    assert data["max_attempts"] == 3
+    assert data["next_retry_at"] is None
+    assert datetime.fromisoformat(data["updated_at"]) is not None
+    assert "locked_by" not in data
+    assert "locked_at" not in data
+
+    # Repeated cancel -> 409.
+    assert client.post(endpoint, headers=owner_headers).status_code == 409
+
+
+def test_retry_execution_api_flow_rbac_isolation_and_approval_reset(
+    client,
+    monkeypatch,
+    test_db,
+):
+    _, organization, owner_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "retry-api-owner@example.com",
+        "Retry API Org",
+        "retry-api-org@example.com",
+    )
+    _, _, other_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "retry-api-other@example.com",
+        "Other Retry API Org",
+        "other-retry-api-org@example.com",
+    )
+
+    workflow = create_workflow(
+        client,
+        owner_headers,
+        workflow_config={
+            "action": "send_notification",
+            "recipient_type": "organization",
+            "subject": "Retry check",
+            "message": "Manual retry approval preservation check.",
+        },
+    )
+    exec_id = create_execution(client, owner_headers, workflow.json()["id"]).json()["id"]
+    endpoint = f"/api/v1/automations/executions/{exec_id}/retry"
+
+    # Unauthenticated -> 401.
+    assert client.post(endpoint).status_code == 401
+
+    # Staff -> 403.
+    staff_headers = create_authenticated_user(client, monkeypatch, "retry-api-staff@example.com")
+    staff_id = UUID(client.get("/api/v1/auth/me", headers=staff_headers).json()["id"])
+    add_organization_member(test_db, organization.json()["id"], staff_id, "staff")
+    staff_org_headers = organization_headers(staff_headers, organization.json()["id"])
+    assert client.post(endpoint, headers=staff_org_headers).status_code == 403
+
+    # Cross-org -> 404.
+    assert client.post(endpoint, headers=other_headers).status_code == 404
+
+    # Not failed yet -> 409.
+    assert client.post(endpoint, headers=owner_headers).status_code == 409
+
+    # Mark failed with exhausted attempts and stale prior approval.
+    db = test_db()
+    try:
+        row = db.get(AutomationExecution, UUID(exec_id))
+        row.status = "failed"
+        row.attempt_count = 3
+        row.error_message = "Failed after max attempts."
+        row.approved_by = UUID(client.get("/api/v1/auth/me", headers=owner_headers).json()["id"])
+        row.approved_at = datetime.now(UTC)
+        db.commit()
+    finally:
+        db.close()
+
+    resp = client.post(endpoint, json={"reason": "SMTP recovered."}, headers=owner_headers)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["status"] == "awaiting_approval"
+    assert data["approved_by"] is None
+    assert data["approved_at"] is None
+    assert data["attempt_count"] == 0
+    assert data["max_attempts"] == 3
+    assert data["next_retry_at"] is None
+    assert data["error_message"] is None
+    assert datetime.fromisoformat(data["updated_at"]) is not None
+    assert "locked_by" not in data
+    assert "locked_at" not in data
+
+    # Duplicate retry while awaiting approval -> 409.
+    assert client.post(endpoint, headers=owner_headers).status_code == 409
+
+
+def test_execution_summary_empty_organization_and_auth(client, monkeypatch, test_db):
+    _, organization, owner_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "summary-empty-owner@example.com",
+        "Summary Empty Org",
+        "summary-empty-org@example.com",
+    )
+
+    endpoint = "/api/v1/automations/executions/summary"
+    assert client.get(endpoint).status_code == 401
+
+    resp = client.get(endpoint, headers=owner_headers)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["total"] == 0
+    assert data["pending"] == 0
+    assert data["running"] == 0
+    assert data["awaiting_approval"] == 0
+    assert data["completed"] == 0
+    assert data["failed"] == 0
+    assert data["cancelled"] == 0
+    assert data["scheduled_retries"] == 0
+    assert data["retry_due"] == 0
+    assert data["failed_retry_eligible"] == 0
+    assert data["exhausted_attempts"] == 0
+    assert data["stale_running"] == 0
+    assert data["oldest_pending_at"] is None
+    assert data["oldest_running_at"] is None
+    assert data["lease_timeout_seconds"] == 180
+    assert datetime.fromisoformat(data["generated_at"]).tzinfo is not None
+
+    # Staff retains existing read access.
+    staff_headers = create_authenticated_user(client, monkeypatch, "summary-staff@example.com")
+    staff_id = UUID(client.get("/api/v1/auth/me", headers=staff_headers).json()["id"])
+    add_organization_member(test_db, organization.json()["id"], staff_id, "staff")
+    staff_org_headers = organization_headers(staff_headers, organization.json()["id"])
+    assert client.get(endpoint, headers=staff_org_headers).status_code == 200
+
+
+def test_execution_summary_aggregates_statuses_retries_stale_and_isolates_orgs(
+    client,
+    monkeypatch,
+    test_db,
+):
+    _, org_a, owner_a_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "summary-a-owner@example.com",
+        "Summary Org A",
+        "summary-a-org@example.com",
+    )
+    _, org_b, owner_b_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "summary-b-owner@example.com",
+        "Summary Org B",
+        "summary-b-org@example.com",
+    )
+
+    wf_a = create_workflow(client, owner_a_headers).json()["id"]
+    wf_b = create_workflow(client, owner_b_headers).json()["id"]
+
+    now = datetime.now(UTC)
+    oldest_pending = now - timedelta(minutes=20)
+    newer_pending = now - timedelta(minutes=10)
+    stale_lock = now - timedelta(seconds=240)
+    fresh_lock = now - timedelta(seconds=30)
+
+    db = test_db()
+    try:
+        rows_a = [
+            # Plain pending (oldest)
+            AutomationExecution(
+                organization_id=UUID(org_a.json()["id"]),
+                workflow_id=UUID(wf_a),
+                status="pending",
+                action_snapshot={"action": "read_business_data"},
+                input_data={"secret": "do-not-expose-input"},
+                attempt_count=0,
+                max_attempts=3,
+                created_at=oldest_pending,
+            ),
+            # Pending with retry DUE
+            AutomationExecution(
+                organization_id=UUID(org_a.json()["id"]),
+                workflow_id=UUID(wf_a),
+                status="pending",
+                action_snapshot={"action": "read_business_data"},
+                attempt_count=1,
+                max_attempts=3,
+                next_retry_at=now - timedelta(seconds=10),
+                created_at=newer_pending,
+            ),
+            # Pending with retry scheduled in FUTURE
+            AutomationExecution(
+                organization_id=UUID(org_a.json()["id"]),
+                workflow_id=UUID(wf_a),
+                status="pending",
+                action_snapshot={"action": "read_business_data"},
+                attempt_count=1,
+                max_attempts=3,
+                next_retry_at=now + timedelta(seconds=60),
+                created_at=now - timedelta(minutes=5),
+            ),
+            # Fresh running
+            AutomationExecution(
+                organization_id=UUID(org_a.json()["id"]),
+                workflow_id=UUID(wf_a),
+                status="running",
+                action_snapshot={"action": "read_business_data"},
+                attempt_count=1,
+                max_attempts=3,
+                locked_at=fresh_lock,
+                locked_by="worker-fresh-secret",
+            ),
+            # Stale running
+            AutomationExecution(
+                organization_id=UUID(org_a.json()["id"]),
+                workflow_id=UUID(wf_a),
+                status="running",
+                action_snapshot={"action": "read_business_data"},
+                attempt_count=1,
+                max_attempts=3,
+                locked_at=stale_lock,
+                locked_by="worker-stale-secret",
+            ),
+            # Awaiting approval
+            AutomationExecution(
+                organization_id=UUID(org_a.json()["id"]),
+                workflow_id=UUID(wf_a),
+                status="awaiting_approval",
+                requires_approval=True,
+                risk_level="high",
+                action_snapshot={"action": "send_notification"},
+                attempt_count=0,
+                max_attempts=3,
+            ),
+            # Completed
+            AutomationExecution(
+                organization_id=UUID(org_a.json()["id"]),
+                workflow_id=UUID(wf_a),
+                status="completed",
+                action_snapshot={"action": "read_business_data"},
+                output_data={"secret": "do-not-expose-output"},
+                attempt_count=1,
+                max_attempts=3,
+                completed_at=now,
+            ),
+            # Failed with exhausted attempts (eligible for manual retry)
+            AutomationExecution(
+                organization_id=UUID(org_a.json()["id"]),
+                workflow_id=UUID(wf_a),
+                status="failed",
+                action_snapshot={"action": "read_business_data"},
+                error_message="secret-error-text",
+                attempt_count=3,
+                max_attempts=3,
+                completed_at=now,
+            ),
+            # Failed with attempts remaining (still eligible for manual retry)
+            AutomationExecution(
+                organization_id=UUID(org_a.json()["id"]),
+                workflow_id=UUID(wf_a),
+                status="failed",
+                action_snapshot={"action": "read_business_data"},
+                attempt_count=1,
+                max_attempts=3,
+                completed_at=now,
+            ),
+            # Cancelled
+            AutomationExecution(
+                organization_id=UUID(org_a.json()["id"]),
+                workflow_id=UUID(wf_a),
+                status="cancelled",
+                action_snapshot={"action": "read_business_data"},
+                attempt_count=0,
+                max_attempts=3,
+                completed_at=now,
+            ),
+        ]
+        # Org B row that MUST NOT leak into Org A's summary.
+        row_b = AutomationExecution(
+            organization_id=UUID(org_b.json()["id"]),
+            workflow_id=UUID(wf_b),
+            status="failed",
+            action_snapshot={"action": "read_business_data"},
+            attempt_count=3,
+            max_attempts=3,
+            created_at=now - timedelta(days=5),
+        )
+        db.add_all([*rows_a, row_b])
+        db.commit()
+    finally:
+        db.close()
+
+    resp = client.get("/api/v1/automations/executions/summary", headers=owner_a_headers)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+
+    assert data["total"] == 10
+    assert data["pending"] == 3
+    assert data["running"] == 2
+    assert data["awaiting_approval"] == 1
+    assert data["completed"] == 1
+    assert data["failed"] == 2
+    assert data["cancelled"] == 1
+    assert (
+        data["pending"]
+        + data["running"]
+        + data["awaiting_approval"]
+        + data["completed"]
+        + data["failed"]
+        + data["cancelled"]
+        == data["total"]
+    )
+
+    assert data["scheduled_retries"] == 2
+    assert data["retry_due"] == 1
+    assert data["failed_retry_eligible"] == 2
+    assert data["exhausted_attempts"] == 1
+    assert data["stale_running"] == 1
+
+    assert datetime.fromisoformat(data["oldest_pending_at"]) == oldest_pending
+    assert datetime.fromisoformat(data["oldest_running_at"]) == stale_lock
+
+    serialized = str(data)
+    for forbidden in (
+        "do-not-expose-input",
+        "do-not-expose-output",
+        "worker-fresh-secret",
+        "worker-stale-secret",
+        "secret-error-text",
+        "action_snapshot",
+        "locked_by",
+        "locked_at",
+    ):
+        assert forbidden not in serialized
+
+    # Org B summary reflects only Org B's single failed execution.
+    resp_b = client.get("/api/v1/automations/executions/summary", headers=owner_b_headers)
+    assert resp_b.status_code == 200, resp_b.text
+    data_b = resp_b.json()
+    assert data_b["total"] == 1
+    assert data_b["failed"] == 1
+    assert data_b["pending"] == 0
+    assert data_b["oldest_pending_at"] is None
+    assert data_b["oldest_running_at"] is None

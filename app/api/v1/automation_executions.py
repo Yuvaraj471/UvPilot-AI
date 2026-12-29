@@ -10,12 +10,15 @@ from app.core.database import get_db
 from app.models.organization_membership import OrganizationMembership
 from app.models.user import User
 from app.schemas.automation_execution import (
+    AutomationExecutionCancel,
     AutomationExecutionCreate,
     AutomationExecutionListResponse,
     AutomationExecutionLogListResponse,
     AutomationExecutionReject,
     AutomationExecutionResponse,
+    AutomationExecutionRetry,
     AutomationExecutionStatus,
+    AutomationExecutionSummaryResponse,
 )
 from app.services import automation_execution_service
 
@@ -101,6 +104,22 @@ def approve_execution(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
+
+
+@router.get(
+    "/executions/summary",
+    response_model=AutomationExecutionSummaryResponse,
+)
+def get_execution_summary(
+    db: DatabaseSession,
+    organization_membership: ReadExecutionMembership,
+):
+    """Return aggregate execution metrics for the current organization."""
+
+    return automation_execution_service.get_automation_execution_summary(
+        db=db,
+        organization_id=organization_membership.organization_id,
+    )
 
 
 @router.get(
@@ -218,6 +237,82 @@ def reject_execution(
             execution_id=execution_id,
             rejector_id=current_user.id,
             reason=rejection_data.reason,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/executions/{execution_id}/cancel",
+    response_model=AutomationExecutionResponse,
+)
+def cancel_execution(
+    execution_id: UUID,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    organization_membership: CreateExecutionMembership,
+    cancellation_data: AutomationExecutionCancel | None = None,
+):
+    """Cancel an eligible unstarted automation execution."""
+
+    try:
+        return automation_execution_service.cancel_automation_execution(
+            db=db,
+            organization_id=organization_membership.organization_id,
+            execution_id=execution_id,
+            cancelled_by=current_user.id,
+            reason=cancellation_data.reason if cancellation_data is not None else None,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/executions/{execution_id}/retry",
+    response_model=AutomationExecutionResponse,
+)
+def retry_execution(
+    execution_id: UUID,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    organization_membership: CreateExecutionMembership,
+    retry_data: AutomationExecutionRetry | None = None,
+):
+    """Queue an eligible failed automation execution for manual retry."""
+
+    try:
+        return automation_execution_service.retry_automation_execution(
+            db=db,
+            organization_id=organization_membership.organization_id,
+            execution_id=execution_id,
+            retried_by=current_user.id,
+            reason=retry_data.reason if retry_data is not None else None,
         )
     except PermissionError as exc:
         raise HTTPException(

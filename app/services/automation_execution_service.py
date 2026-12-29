@@ -1,18 +1,23 @@
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.automation_execution import AutomationExecution
 from app.models.automation_execution_log import AutomationExecutionLog
 from app.models.automation_workflow import AutomationWorkflow
+from app.models.organization import Organization
 from app.models.organization_membership import OrganizationMembership
 from app.schemas.automation_action import validate_action_configuration
-from app.schemas.automation_execution import AutomationExecutionCreate
+from app.schemas.automation_execution import (
+    AutomationExecutionCreate,
+    AutomationExecutionSummaryResponse,
+)
 from app.services.automation_policy_service import get_automation_action_policy
+from app.services.automation_runner_service import DEFAULT_LEASE_TIMEOUT_SECONDS
 
 
 def _validate_active_member(
@@ -192,6 +197,346 @@ def reject_automation_execution(
     except Exception:
         db.rollback()
         raise
+
+
+def cancel_automation_execution(
+    db: Session,
+    organization_id: UUID,
+    execution_id: UUID,
+    cancelled_by: UUID,
+    reason: str | None = None,
+) -> AutomationExecution:
+    """Cancel an eligible unstarted execution and record its audit log atomically."""
+
+    try:
+        _validate_approver(db, organization_id, cancelled_by)
+
+        normalized_reason = reason.strip()[:1000] if isinstance(reason, str) else None
+        if not normalized_reason:
+            normalized_reason = None
+
+        execution = get_automation_execution(db, organization_id, execution_id)
+        if execution is None:
+            raise LookupError("Automation execution not found.")
+
+        previous_status = execution.status
+        if previous_status == "cancelled":
+            raise ValueError("Execution is already cancelled.")
+        if previous_status == "running":
+            raise ValueError("Running executions cannot be cancelled safely.")
+        if previous_status not in {"pending", "awaiting_approval"}:
+            raise ValueError(f"Execution in status '{previous_status}' cannot be cancelled.")
+        if execution.locked_at is not None:
+            raise ValueError("Execution is currently locked and cannot be cancelled.")
+
+        now = datetime.now(UTC)
+
+        result = db.execute(
+            update(AutomationExecution)
+            .where(
+                AutomationExecution.id == execution_id,
+                AutomationExecution.organization_id == organization_id,
+                AutomationExecution.status.in_(("pending", "awaiting_approval")),
+                AutomationExecution.status == previous_status,
+                AutomationExecution.locked_at.is_(None),
+            )
+            .values(
+                status="cancelled",
+                completed_at=now,
+                next_retry_at=None,
+                locked_at=None,
+                locked_by=None,
+                updated_at=now,
+            ),
+            execution_options={"synchronize_session": False},
+        )
+        if result.rowcount != 1:
+            db.rollback()
+            raise ValueError("Execution could not be cancelled because its state changed.")
+
+        details: dict[str, str] = {
+            "cancelled_by": str(cancelled_by),
+            "previous_status": previous_status,
+        }
+        if normalized_reason is not None:
+            details["reason"] = normalized_reason
+
+        db.add(
+            AutomationExecutionLog(
+                organization_id=organization_id,
+                execution_id=execution_id,
+                step_name="cancellation",
+                message="Automation execution cancelled.",
+                log_level="warning",
+                details=details,
+            )
+        )
+
+        db.commit()
+        db.expire_all()
+        reloaded = get_automation_execution(db, organization_id, execution_id)
+        if reloaded is None:
+            raise LookupError("Automation execution not found.")
+        return reloaded
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+def retry_automation_execution(
+    db: Session,
+    organization_id: UUID,
+    execution_id: UUID,
+    retried_by: UUID,
+    reason: str | None = None,
+) -> AutomationExecution:
+    """Requeue an eligible failed execution for a fresh retry cycle atomically."""
+
+    try:
+        _validate_approver(db, organization_id, retried_by)
+
+        normalized_reason = reason.strip()[:1000] if isinstance(reason, str) else None
+        if not normalized_reason:
+            normalized_reason = None
+
+        execution = get_automation_execution(db, organization_id, execution_id)
+        if execution is None:
+            raise LookupError("Automation execution not found.")
+
+        if execution.status != "failed":
+            raise ValueError(
+                f"Only failed executions can be retried (current status: '{execution.status}')."
+            )
+        if execution.locked_at is not None:
+            raise ValueError("Execution is currently locked and cannot be retried.")
+
+        organization_is_active = db.scalar(
+            select(Organization.is_active).where(Organization.id == organization_id)
+        )
+        if not organization_is_active:
+            raise ValueError("Cannot retry an execution for an inactive organization.")
+
+        workflow_is_active = db.scalar(
+            select(AutomationWorkflow.is_active).where(
+                AutomationWorkflow.id == execution.workflow_id,
+                AutomationWorkflow.organization_id == organization_id,
+            )
+        )
+        if not workflow_is_active:
+            raise ValueError("Cannot retry an execution for an inactive or missing workflow.")
+
+        if execution.action_snapshot is None:
+            raise ValueError("Execution is missing its action snapshot and cannot be retried.")
+
+        try:
+            validated_config = validate_action_configuration(execution.action_snapshot)
+            policy = get_automation_action_policy(validated_config)
+        except ValueError as exc:
+            raise ValueError("Execution action snapshot is invalid and cannot be retried.") from exc
+
+        effective_requires_approval = bool(
+            execution.requires_approval or policy["requires_approval"]
+        )
+        new_status = "awaiting_approval" if effective_requires_approval else "pending"
+        previous_attempt_count = execution.attempt_count
+        now = datetime.now(UTC)
+
+        result = db.execute(
+            update(AutomationExecution)
+            .where(
+                AutomationExecution.id == execution_id,
+                AutomationExecution.organization_id == organization_id,
+                AutomationExecution.status == "failed",
+                AutomationExecution.locked_at.is_(None),
+            )
+            .values(
+                status=new_status,
+                risk_level=policy["risk_level"],
+                requires_approval=effective_requires_approval,
+                approved_by=None,
+                approved_at=None,
+                attempt_count=0,
+                next_retry_at=None,
+                locked_at=None,
+                locked_by=None,
+                started_at=None,
+                completed_at=None,
+                output_data=None,
+                error_message=None,
+                updated_at=now,
+            ),
+            execution_options={"synchronize_session": False},
+        )
+        if result.rowcount != 1:
+            db.rollback()
+            raise ValueError("Execution could not be retried because its state changed.")
+
+        details: dict[str, str | int | bool] = {
+            "retried_by": str(retried_by),
+            "previous_status": "failed",
+            "previous_attempt_count": previous_attempt_count,
+            "new_status": new_status,
+            "requires_approval": effective_requires_approval,
+        }
+        if normalized_reason is not None:
+            details["reason"] = normalized_reason
+
+        db.add(
+            AutomationExecutionLog(
+                organization_id=organization_id,
+                execution_id=execution_id,
+                step_name="manual_retry",
+                message="Automation execution queued for manual retry.",
+                log_level="info",
+                details=details,
+            )
+        )
+
+        db.commit()
+        db.expire_all()
+        reloaded = get_automation_execution(db, organization_id, execution_id)
+        if reloaded is None:
+            raise LookupError("Automation execution not found.")
+        return reloaded
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def get_automation_execution_summary(
+    db: Session,
+    organization_id: UUID,
+    *,
+    now: datetime | None = None,
+    lease_timeout_seconds: int = DEFAULT_LEASE_TIMEOUT_SECONDS,
+) -> AutomationExecutionSummaryResponse:
+    """Compute organization-scoped execution aggregates using a single SQL query."""
+
+    current_time = _as_utc(now) or datetime.now(UTC)
+    stale_cutoff = current_time - timedelta(seconds=lease_timeout_seconds)
+
+    status = AutomationExecution.status
+    stmt = select(
+        func.count(AutomationExecution.id).label("total"),
+        func.coalesce(func.sum(case((status == "pending", 1), else_=0)), 0).label("pending"),
+        func.coalesce(func.sum(case((status == "running", 1), else_=0)), 0).label("running"),
+        func.coalesce(
+            func.sum(case((status == "awaiting_approval", 1), else_=0)),
+            0,
+        ).label("awaiting_approval"),
+        func.coalesce(func.sum(case((status == "completed", 1), else_=0)), 0).label("completed"),
+        func.coalesce(func.sum(case((status == "failed", 1), else_=0)), 0).label("failed"),
+        func.coalesce(func.sum(case((status == "cancelled", 1), else_=0)), 0).label("cancelled"),
+        func.coalesce(
+            func.sum(
+                case(
+                    (
+                        (status == "pending") & AutomationExecution.next_retry_at.is_not(None),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+            0,
+        ).label("scheduled_retries"),
+        func.coalesce(
+            func.sum(
+                case(
+                    (
+                        (status == "pending")
+                        & AutomationExecution.locked_at.is_(None)
+                        & AutomationExecution.next_retry_at.is_not(None)
+                        & (AutomationExecution.next_retry_at <= current_time),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+            0,
+        ).label("retry_due"),
+        func.coalesce(
+            func.sum(
+                case(
+                    (
+                        (status == "failed") & AutomationExecution.locked_at.is_(None),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+            0,
+        ).label("failed_retry_eligible"),
+        func.coalesce(
+            func.sum(
+                case(
+                    (AutomationExecution.attempt_count >= AutomationExecution.max_attempts, 1),
+                    else_=0,
+                )
+            ),
+            0,
+        ).label("exhausted_attempts"),
+        func.coalesce(
+            func.sum(
+                case(
+                    (
+                        (status == "running")
+                        & AutomationExecution.locked_at.is_not(None)
+                        & (AutomationExecution.locked_at < stale_cutoff),
+                        1,
+                    ),
+                    else_=0,
+                )
+            ),
+            0,
+        ).label("stale_running"),
+        func.min(case((status == "pending", AutomationExecution.created_at), else_=None)).label(
+            "oldest_pending_at"
+        ),
+        func.min(
+            case(
+                (
+                    status == "running",
+                    func.coalesce(
+                        AutomationExecution.locked_at,
+                        AutomationExecution.started_at,
+                        AutomationExecution.created_at,
+                    ),
+                ),
+                else_=None,
+            )
+        ).label("oldest_running_at"),
+    ).where(AutomationExecution.organization_id == organization_id)
+
+    row = db.execute(stmt).one()
+
+    return AutomationExecutionSummaryResponse(
+        total=int(row.total),
+        pending=int(row.pending),
+        running=int(row.running),
+        awaiting_approval=int(row.awaiting_approval),
+        completed=int(row.completed),
+        failed=int(row.failed),
+        cancelled=int(row.cancelled),
+        scheduled_retries=int(row.scheduled_retries),
+        retry_due=int(row.retry_due),
+        failed_retry_eligible=int(row.failed_retry_eligible),
+        exhausted_attempts=int(row.exhausted_attempts),
+        stale_running=int(row.stale_running),
+        oldest_pending_at=_as_utc(row.oldest_pending_at),
+        oldest_running_at=_as_utc(row.oldest_running_at),
+        lease_timeout_seconds=lease_timeout_seconds,
+        generated_at=current_time,
+    )
 
 
 def list_automation_executions(
