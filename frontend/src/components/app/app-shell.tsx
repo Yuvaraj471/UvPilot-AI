@@ -6,13 +6,13 @@ import { usePathname } from "next/navigation";
 import {
   AlertCircle,
   Building2,
+  ChartNoAxesCombined,
   FolderKanban,
   Landmark,
   LayoutDashboard,
   LogOut,
   Menu,
   ShieldCheck,
-  Sparkles,
   Users,
   UsersRound,
   Workflow,
@@ -46,7 +46,7 @@ const APP_NAV_ITEMS: NavItem[] = [
   { href: "/app/settings/team", label: "Team & Organization", icon: UsersRound, available: true },
   { href: "/app/automations", label: "Automations", icon: Workflow, available: true },
   { href: "/app/approvals", label: "Approvals", icon: ShieldCheck, available: true },
-  { href: "/app#modules", label: "Business Insights", icon: Sparkles, available: false },
+  { href: "/app/insights", label: "Business Insights", icon: ChartNoAxesCombined, available: true },
 ];
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
@@ -63,7 +63,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   } = useSession();
 
   return (
-    <div className="flex h-full flex-col justify-between">
+    <div className="flex min-h-full flex-col justify-between">
       <div>
         <Link
           href="/app"
@@ -241,12 +241,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Menu className="h-4.5 w-4.5" />
                 </button>
               </SheetTrigger>
-              <SheetContent className="p-5" closeLabel="Close navigation menu">
+              <SheetContent
+                className="h-dvh max-h-dvh overflow-hidden p-0"
+                closeLabel="Close navigation menu"
+              >
                 <SheetTitle className="sr-only">Workspace navigation</SheetTitle>
                 <SheetDescription className="sr-only">
                   Switch organizations, navigate pages, or sign out.
                 </SheetDescription>
-                <div className="h-full pt-8">
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-14 touch-pan-y [-webkit-overflow-scrolling:touch]">
                   <SidebarContent onNavigate={() => setMobileOpen(false)} />
                 </div>
               </SheetContent>
