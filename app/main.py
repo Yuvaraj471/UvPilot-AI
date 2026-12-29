@@ -20,7 +20,7 @@ from app.api.v1.tasks import router as tasks_router
 from app.api.v1.team import router as team_router
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging
-from app.core.scheduler import configure_scheduler, scheduler
+from app.core.scheduler import shutdown_scheduler, start_scheduler
 
 setup_logging()
 logger = get_logger(__name__)
@@ -32,13 +32,12 @@ async def lifespan(app: FastAPI):
 
     logger.info("%s starting up", settings.APP_NAME)
 
-    configure_scheduler()
-    scheduler.start()
+    start_scheduler()
 
     try:
         yield
     finally:
-        scheduler.shutdown(wait=False)
+        await shutdown_scheduler()
         logger.info("%s shutting down", settings.APP_NAME)
 
 

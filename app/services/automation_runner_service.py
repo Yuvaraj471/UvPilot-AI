@@ -10,6 +10,7 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.automation_execution import AutomationExecution
@@ -35,6 +36,7 @@ MAX_ERROR_MESSAGE_LENGTH = 2000
 MAX_BACKOFF_EXPONENT = 64
 
 DEFAULT_BATCH_SIZE = 5
+DEFAULT_RECOVERY_BATCH_SIZE = 20
 DEFAULT_LEASE_TIMEOUT_SECONDS = 180
 DEFAULT_RETRY_BASE_SECONDS = 30
 DEFAULT_RETRY_MAX_SECONDS = 900
@@ -80,6 +82,7 @@ class RunnerTickSummary:
     failed_count: int = 0
     cancelled_count: int = 0
     ownership_lost_count: int = 0
+    released_count: int = 0
 
 
 def _validate_positive_int(value: object, field_name: str) -> int:
@@ -154,13 +157,15 @@ def recover_stale_executions(
     db: Session,
     *,
     now: datetime | None = None,
+    batch_size: int = DEFAULT_RECOVERY_BATCH_SIZE,
     lease_timeout_seconds: int = DEFAULT_LEASE_TIMEOUT_SECONDS,
     retry_base_seconds: int = DEFAULT_RETRY_BASE_SECONDS,
     retry_max_seconds: int = DEFAULT_RETRY_MAX_SECONDS,
 ) -> int:
-    """Requeue or fail executions stuck in running status beyond lease timeout."""
+    """Requeue or fail a bounded batch of executions stuck beyond lease timeout."""
 
     current_time = _validate_timezone_aware(now or datetime.now(UTC), "now")
+    validated_batch_size = _validate_positive_int(batch_size, "batch_size")
     validated_lease = _validate_positive_int(lease_timeout_seconds, "lease_timeout_seconds")
     validated_base = _validate_positive_int(retry_base_seconds, "retry_base_seconds")
     validated_max = _validate_positive_int(retry_max_seconds, "retry_max_seconds")
@@ -178,13 +183,18 @@ def recover_stale_executions(
                 AutomationExecution.locked_at.is_not(None),
                 AutomationExecution.locked_at < stale_cutoff,
             )
-            .order_by(AutomationExecution.locked_at.asc())
+            .order_by(
+                AutomationExecution.locked_at.asc(),
+                AutomationExecution.id.asc(),
+            )
+            .limit(validated_batch_size)
         ).all()
     )
 
     recovered_count = 0
 
     for execution_id in candidate_ids:
+        committing = False
         try:
             select_stmt = select(
                 AutomationExecution.id,
@@ -300,12 +310,23 @@ def recover_stale_executions(
                     )
                 )
 
+            committing = True
             db.commit()
             db.expire_all()
             recovered_count += 1
-        except Exception:
+        except SQLAlchemyError:
             db.rollback()
             raise
+        except Exception as exc:
+            db.rollback()
+            if committing:
+                raise
+            logger.warning(
+                "Skipping stale automation execution %s during recovery (error_type=%s).",
+                execution_id,
+                type(exc).__name__,
+            )
+            continue
 
     return recovered_count
 
@@ -406,6 +427,7 @@ def claim_pending_executions_with_stats(
     failed_preflight_count = 0
 
     for execution_id in candidate_ids:
+        committing = False
         try:
             select_stmt = select(
                 AutomationExecution.id,
@@ -455,6 +477,7 @@ def claim_pending_executions_with_stats(
                 select(Organization.is_active).where(Organization.id == organization_id)
             )
             if organization_is_active is None:
+                committing = True
                 if _terminate_before_claim(
                     db,
                     execution_id=exec_id,
@@ -469,6 +492,7 @@ def claim_pending_executions_with_stats(
                 continue
 
             if not organization_is_active:
+                committing = True
                 if _terminate_before_claim(
                     db,
                     execution_id=exec_id,
@@ -490,6 +514,7 @@ def claim_pending_executions_with_stats(
                 )
             )
             if workflow_is_active is None or not workflow_is_active:
+                committing = True
                 if _terminate_before_claim(
                     db,
                     execution_id=exec_id,
@@ -505,6 +530,7 @@ def claim_pending_executions_with_stats(
 
             # 3. Fail closed when action_snapshot is missing (never fall back to live workflow).
             if action_snapshot is None:
+                committing = True
                 if _terminate_before_claim(
                     db,
                     execution_id=exec_id,
@@ -523,6 +549,7 @@ def claim_pending_executions_with_stats(
                 validated_config = validate_action_configuration(action_snapshot)
                 policy = get_automation_action_policy(validated_config)
             except ValueError:
+                committing = True
                 if _terminate_before_claim(
                     db,
                     execution_id=exec_id,
@@ -539,6 +566,7 @@ def claim_pending_executions_with_stats(
             # 5. Re-verify approval metadata for high-risk / approval-required actions.
             effective_requires_approval = bool(requires_approval or policy["requires_approval"])
             if effective_requires_approval and (approved_by is None or approved_at is None):
+                committing = True
                 if _terminate_before_claim(
                     db,
                     execution_id=exec_id,
@@ -594,6 +622,7 @@ def claim_pending_executions_with_stats(
                     },
                 )
             )
+            committing = True
             db.commit()
             db.expire_all()
 
@@ -612,9 +641,19 @@ def claim_pending_executions_with_stats(
                     approved_at=approved_at,
                 )
             )
-        except Exception:
+        except SQLAlchemyError:
             db.rollback()
             raise
+        except Exception as exc:
+            db.rollback()
+            if committing:
+                raise
+            logger.warning(
+                "Skipping automation execution %s during claim (error_type=%s).",
+                execution_id,
+                type(exc).__name__,
+            )
+            continue
 
     return ClaimResult(
         claimed=tuple(claimed),
@@ -849,13 +888,64 @@ def _execute_claimed_action(
     return result
 
 
+def _release_claimed_execution(
+    db: Session,
+    *,
+    claimed: ClaimedExecution,
+    worker_id: str,
+    now: datetime,
+) -> bool:
+    """Release an unstarted claimed execution back to pending during shutdown."""
+
+    result = db.execute(
+        update(AutomationExecution)
+        .where(
+            AutomationExecution.id == claimed.id,
+            AutomationExecution.status == "running",
+            AutomationExecution.locked_by == worker_id,
+            AutomationExecution.attempt_count == claimed.attempt_number,
+        )
+        .values(
+            status="pending",
+            attempt_count=max(claimed.attempt_number - 1, 0),
+            next_retry_at=None,
+            locked_at=None,
+            locked_by=None,
+            updated_at=now,
+        ),
+        execution_options={"synchronize_session": False},
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        return False
+
+    db.add(
+        AutomationExecutionLog(
+            organization_id=claimed.organization_id,
+            execution_id=claimed.id,
+            step_name="shutdown",
+            log_level="info",
+            message="Execution released during graceful shutdown.",
+            details={
+                "attempt_number": claimed.attempt_number,
+                "reason": "graceful_shutdown",
+            },
+        )
+    )
+    db.commit()
+    db.expire_all()
+    return True
+
+
 def run_pending_executions(
     *,
     session_factory: Callable[[], Session],
     registry: ActionExecutorRegistry | None = None,
     worker_id: str | None = None,
     now_provider: Callable[[], datetime] | None = None,
+    should_stop: Callable[[], bool] | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    recovery_batch_size: int = DEFAULT_RECOVERY_BATCH_SIZE,
     lease_timeout_seconds: int = DEFAULT_LEASE_TIMEOUT_SECONDS,
     retry_base_seconds: int = DEFAULT_RETRY_BASE_SECONDS,
     retry_max_seconds: int = DEFAULT_RETRY_MAX_SECONDS,
@@ -866,8 +956,13 @@ def run_pending_executions(
         raise TypeError("session_factory must be callable.")
     if now_provider is not None and not callable(now_provider):
         raise TypeError("now_provider must be callable.")
+    if should_stop is not None and not callable(should_stop):
+        raise TypeError("should_stop must be callable.")
 
     validated_batch_size = _validate_positive_int(batch_size, "batch_size")
+    validated_recovery_batch_size = _validate_positive_int(
+        recovery_batch_size, "recovery_batch_size"
+    )
     validated_lease = _validate_positive_int(lease_timeout_seconds, "lease_timeout_seconds")
     validated_base = _validate_positive_int(retry_base_seconds, "retry_base_seconds")
     validated_max = _validate_positive_int(retry_max_seconds, "retry_max_seconds")
@@ -884,19 +979,29 @@ def run_pending_executions(
         else build_default_executor_registry(session_factory=session_factory)
     )
 
-    # Tx 0: recover stale running executions using a short-lived session.
+    if should_stop is not None and should_stop():
+        return RunnerTickSummary(worker_id=active_worker_id)
+
+    # Tx 0: recover a bounded batch of stale running executions.
     recovery_time = _validate_timezone_aware(clock(), "now")
     recovery_db = session_factory()
     try:
         recovered_count = recover_stale_executions(
             recovery_db,
             now=recovery_time,
+            batch_size=validated_recovery_batch_size,
             lease_timeout_seconds=validated_lease,
             retry_base_seconds=validated_base,
             retry_max_seconds=validated_max,
         )
     finally:
         recovery_db.close()
+
+    if should_stop is not None and should_stop():
+        return RunnerTickSummary(
+            worker_id=active_worker_id,
+            recovered_count=recovered_count,
+        )
 
     # Tx 1: validate and claim eligible pending executions; close session before I/O.
     claim_time = _validate_timezone_aware(clock(), "now")
@@ -916,9 +1021,33 @@ def run_pending_executions(
     failed_count = claim_result.failed_preflight_count
     cancelled_count = claim_result.cancelled_count
     ownership_lost_count = 0
+    released_count = 0
 
     # Execute strictly outside runner DB transactions, then persist each atomically.
-    for claimed in claim_result.claimed:
+    for index, claimed in enumerate(claim_result.claimed):
+        if should_stop is not None and should_stop():
+            for unstarted in claim_result.claimed[index:]:
+                release_time = _validate_timezone_aware(clock(), "now")
+                release_db = session_factory()
+                try:
+                    if _release_claimed_execution(
+                        release_db,
+                        claimed=unstarted,
+                        worker_id=active_worker_id,
+                        now=release_time,
+                    ):
+                        released_count += 1
+                except Exception as exc:
+                    release_db.rollback()
+                    logger.warning(
+                        "Failed to release execution %s during shutdown (error_type=%s).",
+                        unstarted.id,
+                        type(exc).__name__,
+                    )
+                finally:
+                    release_db.close()
+            break
+
         outcome = _execute_claimed_action(claimed, active_registry)
 
         persist_time = _validate_timezone_aware(clock(), "now")
@@ -958,4 +1087,5 @@ def run_pending_executions(
         failed_count=failed_count,
         cancelled_count=cancelled_count,
         ownership_lost_count=ownership_lost_count,
+        released_count=released_count,
     )

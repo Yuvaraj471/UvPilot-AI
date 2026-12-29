@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import create_engine, event, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -846,3 +847,260 @@ def test_run_pending_executions_validates_inputs(test_db):
             session_factory=test_db,
             now_provider=lambda: datetime(2026, 12, 29, 12, 0),
         )
+
+    with pytest.raises(ValueError, match="recovery_batch_size"):
+        run_pending_executions(session_factory=test_db, recovery_batch_size=0)
+
+    with pytest.raises(TypeError, match="should_stop"):
+        run_pending_executions(session_factory=test_db, should_stop="bad")  # type: ignore[arg-type]
+
+
+def test_recover_stale_executions_respects_batch_size_and_deterministic_order(test_db, seed_base):
+    now = datetime(2026, 12, 29, 12, 10, tzinfo=UTC)
+    db = test_db()
+    try:
+        oldest = _create_execution(
+            db,
+            seed_base,
+            status="running",
+            attempt_count=1,
+            max_attempts=3,
+            locked_at=now - timedelta(seconds=300),
+            locked_by="dead-1",
+        )
+        tied_a = _create_execution(
+            db,
+            seed_base,
+            status="running",
+            attempt_count=1,
+            max_attempts=3,
+            locked_at=now - timedelta(seconds=250),
+            locked_by="dead-2",
+        )
+        tied_b = _create_execution(
+            db,
+            seed_base,
+            status="running",
+            attempt_count=3,
+            max_attempts=3,
+            locked_at=now - timedelta(seconds=250),
+            locked_by="dead-3",
+        )
+        newest = _create_execution(
+            db,
+            seed_base,
+            status="running",
+            attempt_count=3,
+            max_attempts=3,
+            locked_at=now - timedelta(seconds=200),
+            locked_by="dead-4",
+        )
+
+        # Deterministic tie-break order: locked_at ASC, id ASC.
+        tied_first, tied_second = sorted([tied_a, tied_b], key=lambda row: row.id)
+
+        assert recover_stale_executions(db, now=now, batch_size=2) == 2
+        assert db.get(AutomationExecution, oldest.id).status != "running"
+        assert db.get(AutomationExecution, tied_first.id).status != "running"
+        assert db.get(AutomationExecution, tied_second.id).status == "running"
+        assert db.get(AutomationExecution, newest.id).status == "running"
+
+        assert recover_stale_executions(db, now=now, batch_size=2) == 2
+        assert db.get(AutomationExecution, tied_second.id).status != "running"
+        assert db.get(AutomationExecution, newest.id).status == "failed"
+        assert db.get(AutomationExecution, newest.id).completed_at is not None
+
+        assert recover_stale_executions(db, now=now, batch_size=2) == 0
+    finally:
+        db.close()
+
+
+def test_recover_stale_executions_isolates_per_record_error_and_propagates_db_error(
+    test_db,
+    seed_base,
+    caplog,
+):
+    now = datetime(2026, 12, 29, 12, 10, tzinfo=UTC)
+    stale_time = now - timedelta(seconds=250)
+
+    db = test_db()
+    try:
+        bad_row = _create_execution(
+            db,
+            seed_base,
+            status="running",
+            attempt_count=1,
+            max_attempts=3,
+            locked_at=stale_time - timedelta(seconds=10),
+            locked_by="dead-bad",
+        )
+        good_row = _create_execution(
+            db,
+            seed_base,
+            status="running",
+            attempt_count=1,
+            max_attempts=3,
+            locked_at=stale_time,
+            locked_by="dead-good",
+        )
+
+        # Part 1: non-DB error on first record is logged safely and skipped; second recovers.
+        original_execute = db.execute
+        failed_once = False
+
+        def flaky_execute(statement, *args, **kwargs):
+            nonlocal failed_once
+            params = statement.compile().params if hasattr(statement, "compile") else {}
+            if (
+                not failed_once
+                and str(statement).startswith("UPDATE automation_executions")
+                and bad_row.id in params.values()
+            ):
+                failed_once = True
+                raise RuntimeError("secret-record-detail")
+            return original_execute(statement, *args, **kwargs)
+
+        db.execute = flaky_execute  # type: ignore[method-assign]
+        with caplog.at_level("WARNING", logger="app.services.automation_runner_service"):
+            recovered = recover_stale_executions(db, now=now, batch_size=5)
+
+        assert recovered == 1
+        assert db.get(AutomationExecution, bad_row.id).status == "running"
+        assert db.get(AutomationExecution, good_row.id).status == "pending"
+        assert "RuntimeError" in caplog.text
+        assert "secret-record-detail" not in caplog.text
+
+        # Part 2: SQLAlchemyError propagates (never swallowed).
+        def db_error_execute(statement, *args, **kwargs):
+            if str(statement).startswith("UPDATE automation_executions"):
+                raise OperationalError("UPDATE", {}, Exception("connection dropped"))
+            return original_execute(statement, *args, **kwargs)
+
+        db.execute = db_error_execute  # type: ignore[method-assign]
+        with pytest.raises(OperationalError):
+            recover_stale_executions(db, now=now, batch_size=5)
+
+        # Part 3: commit failure propagates (never swallowed).
+        db.execute = original_execute  # type: ignore[method-assign]
+        original_commit = db.commit
+
+        def failing_commit():
+            raise RuntimeError("commit failed")
+
+        db.commit = failing_commit  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError, match="commit failed"):
+            recover_stale_executions(db, now=now, batch_size=5)
+        db.commit = original_commit  # type: ignore[method-assign]
+        assert db.get(AutomationExecution, bad_row.id).status == "running"
+    finally:
+        db.close()
+
+
+def test_claim_pending_executions_isolates_per_record_error_and_propagates_db_error(
+    test_db,
+    seed_base,
+    caplog,
+):
+    now = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+    db = test_db()
+    try:
+        bad_row = _create_execution(db, seed_base, created_at=now - timedelta(seconds=20))
+        good_row = _create_execution(db, seed_base, created_at=now - timedelta(seconds=10))
+
+        original_execute = db.execute
+        failed_once = False
+
+        def flaky_execute(statement, *args, **kwargs):
+            nonlocal failed_once
+            params = statement.compile().params if hasattr(statement, "compile") else {}
+            if (
+                not failed_once
+                and str(statement).startswith("UPDATE automation_executions")
+                and bad_row.id in params.values()
+            ):
+                failed_once = True
+                raise RuntimeError("secret-claim-detail")
+            return original_execute(statement, *args, **kwargs)
+
+        db.execute = flaky_execute  # type: ignore[method-assign]
+        with caplog.at_level("WARNING", logger="app.services.automation_runner_service"):
+            claimed = claim_pending_executions(db, worker_id="w-iso", now=now, batch_size=5)
+
+        assert [c.id for c in claimed] == [good_row.id]
+        assert db.get(AutomationExecution, bad_row.id).status == "pending"
+        assert db.get(AutomationExecution, good_row.id).status == "running"
+        assert "RuntimeError" in caplog.text
+        assert "secret-claim-detail" not in caplog.text
+
+        # SQLAlchemyError propagates immediately instead of continuing on a failed session.
+        def db_error_execute(statement, *args, **kwargs):
+            if str(statement).startswith("UPDATE automation_executions"):
+                raise OperationalError("UPDATE", {}, Exception("db lost"))
+            return original_execute(statement, *args, **kwargs)
+
+        db.execute = db_error_execute  # type: ignore[method-assign]
+        with pytest.raises(OperationalError):
+            claim_pending_executions(db, worker_id="w-err", now=now, batch_size=5)
+    finally:
+        db.close()
+
+
+def test_run_pending_executions_stops_and_releases_unstarted_claims_during_shutdown(
+    test_db,
+    seed_base,
+):
+    now = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+    db = test_db()
+    try:
+        first = _create_execution(db, seed_base, created_at=now - timedelta(seconds=30))
+        second = _create_execution(db, seed_base, created_at=now - timedelta(seconds=20))
+        third = _create_execution(db, seed_base, created_at=now - timedelta(seconds=10))
+        ids = (first.id, second.id, third.id)
+    finally:
+        db.close()
+
+    stopping = False
+    executed: list[Any] = []
+
+    def handler(ctx, cfg):
+        nonlocal stopping
+        executed.append(ctx.execution_id)
+        # Trigger shutdown while executing item 1 so item 1 completes & persists,
+        # while items 2 and 3 are cleanly released without executing.
+        stopping = True
+        return ExecutionResult(message="Finished item 1.", data={"ok": True})
+
+    registry = ActionExecutorRegistry()
+    registry.register(_StubExecutor("read_business_data", handler))
+
+    summary = run_pending_executions(
+        session_factory=test_db,
+        registry=registry,
+        worker_id="w-drain",
+        now_provider=lambda: now,
+        should_stop=lambda: stopping,
+        batch_size=5,
+    )
+
+    assert executed == [ids[0]]
+    assert summary.claimed_count == 3
+    assert summary.completed_count == 1
+    assert summary.released_count == 2
+
+    verify = test_db()
+    try:
+        row_1 = verify.get(AutomationExecution, ids[0])
+        assert row_1.status == "completed"
+        assert row_1.attempt_count == 1
+
+        for released_id in ids[1:]:
+            row = verify.get(AutomationExecution, released_id)
+            assert row.status == "pending"
+            assert row.attempt_count == 0
+            assert row.locked_at is None
+            assert row.locked_by is None
+            logs = _logs_for(verify, released_id)
+            assert logs[-1].step_name == "shutdown"
+            assert logs[-1].details["reason"] == "graceful_shutdown"
+    finally:
+        verify.close()
