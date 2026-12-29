@@ -65,3 +65,7 @@ data/exports/
 
 # Jupyter
 .ipynb_checkpoints/
+
+# Database backups
+backups/
+*.dump
