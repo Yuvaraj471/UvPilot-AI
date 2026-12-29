@@ -339,3 +339,204 @@ def test_organization_invitation_email_escapes_html(
     assert "&lt;script&gt;" in html_body
     assert "<b>admin</b>" not in html_body
     assert "&lt;b&gt;admin&lt;/b&gt;" in html_body
+
+
+def test_send_automation_notification_email_success(smtp_config, monkeypatch):
+    mock_server = MagicMock()
+    mock_smtp = MagicMock()
+    mock_smtp.return_value.__enter__.return_value = mock_server
+
+    monkeypatch.setattr(email_service.smtplib, "SMTP", mock_smtp)
+
+    returned_id = email_service.send_automation_notification_email(
+        to_email="owner@example.com",
+        subject="Weekly summary",
+        message="Line one\nLine two",
+        organization_name="Test Retail",
+        message_id="<uvpilot-exec-12345@example.com>",
+    )
+
+    assert returned_id == "<uvpilot-exec-12345@example.com>"
+    mock_smtp.assert_called_once_with("smtp.gmail.com", 587, timeout=15)
+    mock_server.ehlo.assert_called()
+    mock_server.starttls.assert_called_once()
+    mock_server.login.assert_called_once_with("test@gmail.com", "test-app-password")
+    mock_server.send_message.assert_called_once()
+
+    sent_message = mock_server.send_message.call_args.args[0]
+    assert isinstance(sent_message, EmailMessage)
+    assert sent_message["To"] == "owner@example.com"
+    assert sent_message["From"] == "UvPilot-AI <test@gmail.com>"
+    assert sent_message["Subject"] == "Weekly summary"
+    assert sent_message["Message-ID"] == "<uvpilot-exec-12345@example.com>"
+
+    plain_body = sent_message.get_body(preferencelist=("plain",)).get_content()
+    html_body = sent_message.get_body(preferencelist=("html",)).get_content()
+
+    assert "Line one\nLine two" in plain_body
+    assert "Test Retail" in plain_body
+    assert "Line one<br>\nLine two" in html_body
+    assert "Test Retail" in html_body
+
+
+def test_send_automation_notification_email_generates_message_id_when_omitted(
+    smtp_config,
+    monkeypatch,
+):
+    mock_server = MagicMock()
+    mock_smtp = MagicMock()
+    mock_smtp.return_value.__enter__.return_value = mock_server
+    monkeypatch.setattr(email_service.smtplib, "SMTP", mock_smtp)
+
+    returned_id = email_service.send_automation_notification_email(
+        to_email="owner@example.com",
+        subject="Daily check",
+        message="Everything looks good.",
+        organization_name="Test Retail",
+    )
+
+    sent_message = mock_server.send_message.call_args.args[0]
+    assert returned_id.startswith("<uvpilot-")
+    assert returned_id.endswith("@gmail.com>")
+    assert sent_message["Message-ID"] == returned_id
+
+
+def test_send_automation_notification_email_escapes_html_before_newlines(
+    smtp_config,
+    monkeypatch,
+):
+    mock_server = MagicMock()
+    mock_smtp = MagicMock()
+    mock_smtp.return_value.__enter__.return_value = mock_server
+    monkeypatch.setattr(email_service.smtplib, "SMTP", mock_smtp)
+
+    email_service.send_automation_notification_email(
+        to_email="owner@example.com",
+        subject="Alert <script>alert(1)</script>",
+        message='<script>alert("xss")</script>\nLiteral <br> tag\r\nThird line',
+        organization_name="<img src=x onerror=alert(1)>",
+    )
+
+    sent_message = mock_server.send_message.call_args.args[0]
+    html_body = sent_message.get_body(preferencelist=("html",)).get_content()
+
+    assert "<script>" not in html_body
+    assert "<img " not in html_body
+    assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;<br>\n" in html_body
+    assert "Literal &lt;br&gt; tag<br>\nThird line" in html_body
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html_body
+    assert "Alert &lt;script&gt;alert(1)&lt;/script&gt;" in html_body
+
+
+def test_send_automation_notification_email_without_tls(smtp_config, monkeypatch):
+    monkeypatch.setattr(email_service.settings, "SMTP_USE_TLS", False)
+
+    mock_server = MagicMock()
+    mock_smtp = MagicMock()
+    mock_smtp.return_value.__enter__.return_value = mock_server
+    monkeypatch.setattr(email_service.smtplib, "SMTP", mock_smtp)
+
+    email_service.send_automation_notification_email(
+        to_email="owner@example.com",
+        subject="No TLS test",
+        message="Plain message.",
+        organization_name="Test Retail",
+    )
+
+    mock_server.starttls.assert_not_called()
+    mock_server.login.assert_called_once()
+    mock_server.send_message.assert_called_once()
+
+
+def test_send_automation_notification_email_missing_configuration(
+    smtp_config,
+    monkeypatch,
+):
+    monkeypatch.setattr(email_service.settings, "SMTP_PASSWORD", None)
+    mock_smtp = MagicMock(side_effect=AssertionError("SMTP must not be called"))
+    monkeypatch.setattr(email_service.smtplib, "SMTP", mock_smtp)
+
+    with pytest.raises(RuntimeError, match="Email SMTP configuration is incomplete"):
+        email_service.send_automation_notification_email(
+            to_email="owner@example.com",
+            subject="Subject",
+            message="Body",
+            organization_name="Test Retail",
+        )
+
+    mock_smtp.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "bad_message_id",
+    [
+        "",
+        "   ",
+        "no-brackets@example.com",
+        "<missing-domain>",
+        "<bad\r\nheader@example.com>",
+        "<has spaces@example.com>",
+        "<two@@example.com>",
+        "<" + ("a" * 250) + "@example.com>",
+        "<bad..domain@example..com>",
+        123,
+    ],
+)
+def test_send_automation_notification_email_rejects_invalid_message_id(
+    smtp_config,
+    monkeypatch,
+    bad_message_id,
+):
+    mock_smtp = MagicMock(side_effect=AssertionError("SMTP must not be called"))
+    monkeypatch.setattr(email_service.smtplib, "SMTP", mock_smtp)
+
+    with pytest.raises(ValueError, match="Message-ID"):
+        email_service.send_automation_notification_email(
+            to_email="owner@example.com",
+            subject="Subject",
+            message="Body",
+            organization_name="Test Retail",
+            message_id=bad_message_id,
+        )
+
+    mock_smtp.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"subject": "Line1\r\nBcc: evil@example.com"}, "subject"),
+        ({"subject": "Line1\nLine2"}, "subject"),
+        ({"subject": "Bad\x00Subject"}, "subject"),
+        ({"subject": "   "}, "subject"),
+        ({"subject": "s" * 201}, "subject"),
+        ({"message": "   "}, "message"),
+        ({"message": "Bad\x00Message"}, "message"),
+        ({"message": "m" * 5001}, "message"),
+        ({"to_email": "owner\r\n@example.com"}, "recipient"),
+        ({"to_email": "not-an-email"}, "recipient"),
+        ({"organization_name": "Bad\r\nOrg"}, "organization name"),
+        ({"organization_name": "   "}, "organization name"),
+    ],
+)
+def test_send_automation_notification_email_rejects_unsafe_inputs(
+    smtp_config,
+    monkeypatch,
+    kwargs,
+    match,
+):
+    mock_smtp = MagicMock(side_effect=AssertionError("SMTP must not be called"))
+    monkeypatch.setattr(email_service.smtplib, "SMTP", mock_smtp)
+
+    payload = {
+        "to_email": "owner@example.com",
+        "subject": "Valid subject",
+        "message": "Valid body",
+        "organization_name": "Test Retail",
+    }
+    payload.update(kwargs)
+
+    with pytest.raises(ValueError, match=match):
+        email_service.send_automation_notification_email(**payload)
+
+    mock_smtp.assert_not_called()

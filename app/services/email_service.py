@@ -1,10 +1,17 @@
+import re
 import smtplib
 import ssl
 from email.message import EmailMessage
 from html import escape
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from app.core.config import settings
+
+MAX_NOTIFICATION_SUBJECT_LENGTH = 200
+MAX_NOTIFICATION_MESSAGE_LENGTH = 5000
+MAX_MESSAGE_ID_LENGTH = 254
+_MESSAGE_ID_PATTERN = re.compile(r"^<[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*>$")
 
 
 def send_verification_email(to_email: str, token: str) -> None:
@@ -126,6 +133,131 @@ def send_organization_invitation_email(
     )
 
     _send_email(message)
+
+
+def _validate_message_id(message_id: str | None, fallback_sender: str) -> str:
+    """Validate a caller-supplied RFC 5322 Message-ID or generate a safe default."""
+
+    if message_id is None:
+        domain = fallback_sender.rsplit("@", 1)[-1].strip().lower()
+        if not domain or not re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*", domain):
+            domain = "uvpilot.local"
+        return f"<uvpilot-{uuid4().hex}@{domain}>"
+
+    if not isinstance(message_id, str):
+        raise ValueError("Message-ID must be a string.")
+
+    if any(ch in message_id for ch in ("\r", "\n", "\x00")):
+        raise ValueError("Message-ID contains invalid control characters.")
+
+    normalized = message_id.strip()
+    if not normalized or len(normalized) > MAX_MESSAGE_ID_LENGTH:
+        raise ValueError(f"Message-ID must be between 1 and {MAX_MESSAGE_ID_LENGTH} characters.")
+
+    if not _MESSAGE_ID_PATTERN.fullmatch(normalized):
+        raise ValueError("Message-ID must use a valid <local@domain> format.")
+
+    return normalized
+
+
+def send_automation_notification_email(
+    to_email: str,
+    subject: str,
+    message: str,
+    organization_name: str,
+    *,
+    message_id: str | None = None,
+) -> str:
+    """Send a plain-text and HTML-escaped automation notification email.
+
+    Returns the RFC 5322 Message-ID header value used for the message.
+    Note: setting a deterministic Message-ID aids correlation and client
+    deduplication, but SMTP itself does not guarantee exactly-once delivery.
+    """
+
+    if not all(
+        [
+            settings.SMTP_USERNAME,
+            settings.SMTP_PASSWORD,
+            settings.SMTP_FROM_EMAIL,
+        ]
+    ):
+        raise RuntimeError("Email SMTP configuration is incomplete.")
+
+    if not isinstance(to_email, str) or any(ch in to_email for ch in ("\r", "\n", "\x00")):
+        raise ValueError("A valid recipient email address is required.")
+    normalized_to = to_email.strip()
+    if not normalized_to or "@" not in normalized_to:
+        raise ValueError("A valid recipient email address is required.")
+
+    if not isinstance(subject, str) or any(ch in subject for ch in ("\r", "\n", "\x00")):
+        raise ValueError("A valid notification subject is required.")
+    normalized_subject = subject.strip()
+    if not normalized_subject or len(normalized_subject) > MAX_NOTIFICATION_SUBJECT_LENGTH:
+        raise ValueError(
+            f"Notification subject must be between 1 and {MAX_NOTIFICATION_SUBJECT_LENGTH} "
+            "characters."
+        )
+
+    if not isinstance(message, str) or "\x00" in message:
+        raise ValueError("A valid notification message is required.")
+    normalized_message = message.strip()
+    if not normalized_message or len(normalized_message) > MAX_NOTIFICATION_MESSAGE_LENGTH:
+        raise ValueError(
+            f"Notification message must be between 1 and {MAX_NOTIFICATION_MESSAGE_LENGTH} "
+            "characters."
+        )
+
+    if not isinstance(organization_name, str) or any(
+        ch in organization_name for ch in ("\r", "\n", "\x00")
+    ):
+        raise ValueError("A valid organization name is required.")
+    normalized_org_name = organization_name.strip()
+    if not normalized_org_name:
+        raise ValueError("A valid organization name is required.")
+
+    resolved_message_id = _validate_message_id(
+        message_id,
+        fallback_sender=settings.SMTP_FROM_EMAIL,
+    )
+
+    safe_org_name = escape(normalized_org_name, quote=True)
+    safe_subject = escape(normalized_subject, quote=True)
+    safe_message_html = (
+        escape(normalized_message, quote=True)
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .replace("\n", "<br>\n")
+    )
+
+    email_message = EmailMessage()
+    email_message["Subject"] = normalized_subject
+    email_message["From"] = f"{settings.SMTP_FROM_NAME} <{settings.SMTP_FROM_EMAIL}>"
+    email_message["To"] = normalized_to
+    email_message["Message-ID"] = resolved_message_id
+
+    email_message.set_content(
+        f"{normalized_message}\n\n"
+        "---\n"
+        f"Sent via UvPilot-AI on behalf of {normalized_org_name}"
+    )
+
+    email_message.add_alternative(
+        f"""
+        <html>
+            <body>
+                <h2>{safe_subject}</h2>
+                <p>{safe_message_html}</p>
+                <hr>
+                <p>Sent via UvPilot-AI on behalf of <strong>{safe_org_name}</strong>.</p>
+            </body>
+        </html>
+        """,
+        subtype="html",
+    )
+
+    _send_email(email_message)
+    return resolved_message_id
 
 
 def _send_email(message: EmailMessage) -> None:
