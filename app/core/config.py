@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     SMTP_FROM_NAME: str = "UvPilot-AI"
     SMTP_USE_TLS: bool = True
 
+    # Automation Notifications (opt-in; defaults off for safety)
+    AUTOMATION_NOTIFICATIONS_ENABLED: bool = False
+
     # Security
     SECRET_KEY: SecretStr
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, ge=1)

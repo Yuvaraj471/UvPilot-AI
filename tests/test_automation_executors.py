@@ -1,4 +1,6 @@
 import json
+import smtplib
+import ssl
 from dataclasses import FrozenInstanceError
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -40,13 +42,16 @@ from app.services.automation_executors import (
     AutomationExecutionError,
     ExecutionContext,
     ExecutionResult,
+    NotificationDeliveryService,
     PermanentExecutionError,
     ReadBusinessDataExecutor,
     RetryableExecutionError,
     SendNotificationExecutor,
+    SmtpNotificationDeliveryService,
     UnimplementedReadBusinessDataExecutor,
     UnimplementedSendNotificationExecutor,
     build_default_executor_registry,
+    build_notification_message_id,
 )
 
 
@@ -318,7 +323,14 @@ def test_registry_get_fails_safely_with_permanent_error(action_name):
     assert exc_info.value.code in {"unsupported_action", "invalid_action_name"}
 
 
-def test_default_registry_send_notification_defers_delivery_safely(isolated_session_factory):
+def test_default_registry_send_notification_defers_delivery_safely(
+    isolated_session_factory,
+    monkeypatch,
+):
+    monkeypatch.setattr(executors_module.settings, "AUTOMATION_NOTIFICATIONS_ENABLED", False)
+    smtp_mock = Mock(side_effect=AssertionError("SMTP must never be called"))
+    monkeypatch.setattr(smtplib, "SMTP", smtp_mock)
+
     data = _notification_fixture(isolated_session_factory)
     registry = build_default_executor_registry(session_factory=isolated_session_factory)
     executor = registry.get("send_notification")
@@ -339,6 +351,7 @@ def test_default_registry_send_notification_defers_delivery_safely(isolated_sess
     assert exc_info.value.retryable is False
     assert exc_info.value.code == "notification_delivery_not_configured"
     assert "alpha@example.com" not in str(exc_info.value)
+    smtp_mock.assert_not_called()
 
 
 def test_placeholder_executor_rejects_invalid_config_without_leaking_values():
@@ -880,8 +893,11 @@ def test_send_notification_executor_resolves_active_member_for_org(
         delivery_service=delivery_mock,
     )
 
+    context = _make_context(organization_id=data["org_a_id"])
+    expected_message_id = build_notification_message_id(context.execution_id)
+
     result = executor.execute(
-        _make_context(organization_id=data["org_a_id"]),
+        context,
         {
             "action": "send_notification",
             "recipient_type": "member",
@@ -892,12 +908,16 @@ def test_send_notification_executor_resolves_active_member_for_org(
     )
 
     assert result.success is True
-    assert result.data == {"recipient_type": "member"}
+    assert result.data == {
+        "recipient_type": "member",
+        "message_id": expected_message_id,
+    }
     delivery_mock.assert_called_once_with(
         to_email="active.member@example.com",
         subject="Task reminder",
         message="Please review the pending items.",
         organization_name="Org Alpha",
+        message_id=expected_message_id,
     )
 
 
@@ -1252,3 +1272,199 @@ def test_send_notification_executor_validates_constructor_dependencies():
             },
         )
     assert exc_info.value.code == "missing_dependency"
+
+
+def test_build_notification_message_id_is_deterministic_with_domain_fallback():
+    exec_id = uuid4()
+
+    with_domain = build_notification_message_id(exec_id, from_email="alerts@AcmeStore.example")
+    with_domain_again = build_notification_message_id(
+        exec_id, from_email="alerts@AcmeStore.example"
+    )
+    assert with_domain == with_domain_again
+    assert with_domain == f"<uvpilot-exec-{exec_id}@acmestore.example>"
+
+    fallback = build_notification_message_id(exec_id, from_email="invalid-sender")
+    assert fallback == f"<uvpilot-exec-{exec_id}@uvpilot.local>"
+
+
+def test_default_registry_respects_feature_flag_and_explicit_di(
+    isolated_session_factory,
+    monkeypatch,
+):
+    data = _notification_fixture(isolated_session_factory)
+    config = {
+        "action": "send_notification",
+        "recipient_type": "organization",
+        "subject": "Flag check",
+        "message": "Notification body.",
+    }
+
+    # Feature flag disabled -> stays safely deferred.
+    monkeypatch.setattr(executors_module.settings, "AUTOMATION_NOTIFICATIONS_ENABLED", False)
+    disabled_registry = build_default_executor_registry(session_factory=isolated_session_factory)
+    with pytest.raises(PermanentExecutionError) as deferred_exc:
+        disabled_registry.get("send_notification").execute(
+            _make_context(organization_id=data["org_a_id"]),
+            config,
+        )
+    assert deferred_exc.value.code == "notification_delivery_not_configured"
+
+    # Feature flag enabled -> injects SmtpNotificationDeliveryService and sends via mocked helper.
+    monkeypatch.setattr(executors_module.settings, "AUTOMATION_NOTIFICATIONS_ENABLED", True)
+    send_mock = Mock(return_value="<uvpilot-exec-returned@example.com>")
+    monkeypatch.setattr(executors_module, "send_automation_notification_email", send_mock)
+    monkeypatch.setattr(executors_module.settings, "SMTP_FROM_EMAIL", "no-reply@example.com")
+
+    ctx = _make_context(organization_id=data["org_a_id"])
+    enabled_registry = build_default_executor_registry(session_factory=isolated_session_factory)
+    result = enabled_registry.get("send_notification").execute(ctx, config)
+
+    expected_mid = f"<uvpilot-exec-{ctx.execution_id}@example.com>"
+    send_mock.assert_called_once_with(
+        to_email="alpha@example.com",
+        subject="Flag check",
+        message="Notification body.",
+        organization_name="Org Alpha",
+        message_id=expected_mid,
+    )
+    assert result.success is True
+    assert result.data == {
+        "recipient_type": "organization",
+        "provider": "smtp",
+        "message_id": "<uvpilot-exec-returned@example.com>",
+    }
+    assert "alpha@example.com" not in json.dumps(result.data)
+    assert "Notification body." not in json.dumps(result.data)
+
+    # Explicit DI overrides feature flag even when enabled.
+    explicit_mock = Mock(return_value={"provider": "custom", "message_id": expected_mid})
+    override_registry = build_default_executor_registry(
+        session_factory=isolated_session_factory,
+        notification_delivery_service=explicit_mock,
+    )
+    override_result = override_registry.get("send_notification").execute(ctx, config)
+    assert send_mock.call_count == 1
+    explicit_mock.assert_called_once()
+    assert override_result.data["provider"] == "custom"
+
+
+@pytest.mark.parametrize(
+    ("smtp_exc", "expected_cls", "expected_code"),
+    [
+        (
+            RuntimeError("Email SMTP configuration is incomplete."),
+            PermanentExecutionError,
+            "notification_delivery_not_configured",
+        ),
+        (
+            smtplib.SMTPAuthenticationError(535, b"Bad credentials secret-pass"),
+            PermanentExecutionError,
+            "smtp_auth_failed",
+        ),
+        (
+            ssl.SSLError("SSL cert failure secret-host"),
+            PermanentExecutionError,
+            "smtp_tls_error",
+        ),
+        (
+            smtplib.SMTPResponseException(550, b"Mailbox unavailable secret@example.com"),
+            PermanentExecutionError,
+            "smtp_permanent_error",
+        ),
+        (
+            smtplib.SMTPResponseException(451, b"Try again later secret-host"),
+            RetryableExecutionError,
+            "smtp_transient_error",
+        ),
+        (
+            smtplib.SMTPServerDisconnected("Connection dropped secret-host"),
+            RetryableExecutionError,
+            "smtp_transient_error",
+        ),
+        (
+            smtplib.SMTPConnectError(421, b"Service unavailable secret-host"),
+            RetryableExecutionError,
+            "smtp_transient_error",
+        ),
+        (
+            TimeoutError("SMTP timed out secret-host"),
+            RetryableExecutionError,
+            "smtp_transient_error",
+        ),
+        (
+            ConnectionError("Network unreachable secret-host"),
+            RetryableExecutionError,
+            "smtp_transient_error",
+        ),
+        (
+            smtplib.SMTPRecipientsRefused({"a@example.com": (450, b"Greylisted")}),
+            RetryableExecutionError,
+            "smtp_transient_error",
+        ),
+        (
+            smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"User unknown")}),
+            PermanentExecutionError,
+            "smtp_recipient_refused",
+        ),
+        (
+            # Mixed 4xx + 5xx -> conservative permanent classification
+            smtplib.SMTPRecipientsRefused(
+                {
+                    "a@example.com": (450, b"Greylisted"),
+                    "b@example.com": (550, b"User unknown"),
+                }
+            ),
+            PermanentExecutionError,
+            "smtp_recipient_refused",
+        ),
+        (
+            ValueError("Invalid header secret-subject"),
+            PermanentExecutionError,
+            "invalid_notification_payload",
+        ),
+        (
+            OSError("Unexpected OS detail secret-pass"),
+            PermanentExecutionError,
+            "notification_delivery_failed",
+        ),
+    ],
+)
+def test_smtp_notification_delivery_service_classifies_and_masks_errors(
+    monkeypatch,
+    smtp_exc,
+    expected_cls,
+    expected_code,
+):
+    adapter = SmtpNotificationDeliveryService()
+    assert isinstance(adapter, NotificationDeliveryService)
+
+    send_mock = Mock(side_effect=smtp_exc)
+    monkeypatch.setattr(executors_module, "send_automation_notification_email", send_mock)
+
+    with pytest.raises(expected_cls) as exc_info:
+        adapter(
+            to_email="victim@example.com",
+            subject="Private subject",
+            message="Private message body",
+            organization_name="Secret Org",
+            message_id="<uvpilot-exec-test@example.com>",
+        )
+
+    msg = str(exc_info.value)
+    assert exc_info.value.code == expected_code
+    assert exc_info.value.retryable is (expected_cls is RetryableExecutionError)
+    for sensitive in (
+        "secret-pass",
+        "secret-host",
+        "secret-subject",
+        "victim@example.com",
+        "a@example.com",
+        "b@example.com",
+        "Private subject",
+        "Private message body",
+        "Greylisted",
+        "User unknown",
+        "Bad credentials",
+    ):
+        assert sensitive not in msg

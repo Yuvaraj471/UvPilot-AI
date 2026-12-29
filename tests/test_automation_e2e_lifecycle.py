@@ -1,14 +1,18 @@
+import json
 import smtplib
+import ssl
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.models  # noqa: F401
+from app.core.config import settings
 from app.core.database import Base
 from app.models.automation_execution import AutomationExecution
 from app.models.automation_execution_log import AutomationExecutionLog
@@ -277,11 +281,86 @@ def test_e2e_event_and_scheduled_triggers_execute_via_default_registry(
         verify.close()
 
 
+def _configure_smtp_settings(monkeypatch, *, enabled: bool = True) -> None:
+    """Populate synthetic SMTP settings without reading or touching .env."""
+
+    monkeypatch.setattr(settings, "AUTOMATION_NOTIFICATIONS_ENABLED", enabled)
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.test.local")
+    monkeypatch.setattr(settings, "SMTP_PORT", 587)
+    monkeypatch.setattr(settings, "SMTP_USERNAME", "smtp-user-sentinel")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", SecretStr("smtp-password-sentinel"))
+    monkeypatch.setattr(settings, "SMTP_FROM_EMAIL", "noreply@uvpilot.test")
+    monkeypatch.setattr(settings, "SMTP_FROM_NAME", "UvPilot Test")
+    monkeypatch.setattr(settings, "SMTP_USE_TLS", True)
+
+
+def _install_fake_smtp(monkeypatch, *, send_side_effect=None):
+    """Patch smtplib.SMTP and ssl.create_default_context with an in-memory spy."""
+
+    sent_messages = []
+    connections = []
+    side_effect_iter = iter(send_side_effect) if isinstance(send_side_effect, list) else None
+
+    class _FakeSMTP:
+        def __init__(self, host, port, timeout=None):
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+            self.events = []
+            connections.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self.events.append("exit")
+            return False
+
+        def ehlo(self):
+            self.events.append("ehlo")
+
+        def starttls(self, context=None):
+            self.events.append("starttls")
+
+        def login(self, username, password):
+            self.events.append(("login", username))
+
+        def send_message(self, message):
+            self.events.append("send_message")
+            if side_effect_iter is not None:
+                effect = next(side_effect_iter)
+                if isinstance(effect, BaseException):
+                    raise effect
+            elif callable(send_side_effect):
+                send_side_effect(message)
+            elif isinstance(send_side_effect, BaseException):
+                raise send_side_effect
+            sent_messages.append(message)
+            return {}
+
+    monkeypatch.setattr(ssl, "create_default_context", Mock(return_value=Mock()))
+    monkeypatch.setattr(smtplib, "SMTP", _FakeSMTP)
+    return connections, sent_messages
+
+
+def _assert_no_sensitive_data(execution: AutomationExecution, logs, secrets: tuple[str, ...]):
+    blob = json.dumps(
+        {
+            "output_data": execution.output_data,
+            "error_message": execution.error_message,
+            "logs": [{"message": log.message, "details": log.details} for log in logs],
+        }
+    )
+    for secret in secrets:
+        assert secret not in blob
+
+
 def test_e2e_approval_rejection_and_safe_deferred_notification(
     test_db,
     e2e_context,
     monkeypatch,
 ):
+    _configure_smtp_settings(monkeypatch, enabled=False)
     smtp_mock = Mock(side_effect=AssertionError("SMTP must never be called"))
     monkeypatch.setattr(smtplib, "SMTP", smtp_mock)
 
@@ -350,14 +429,591 @@ def test_e2e_approval_rejection_and_safe_deferred_notification(
     try:
         approved_row = verify.get(AutomationExecution, approved_id)
         assert approved_row.status == "failed"
+        assert approved_row.next_retry_at is None
         assert approved_row.locked_by is None and approved_row.locked_at is None
-        assert "e2e-org@example.com" not in (approved_row.error_message or "")
         approved_logs = _logs_for(verify, approved_id)
         assert approved_logs[-1].details["error_code"] == "notification_delivery_not_configured"
+        _assert_no_sensitive_data(
+            approved_row,
+            approved_logs,
+            (
+                "e2e-org@example.com",
+                VALID_NOTIFY_CONFIG["subject"],
+                VALID_NOTIFY_CONFIG["message"],
+                "smtp-password-sentinel",
+                "smtp.test.local",
+            ),
+        )
 
         rejected_row = verify.get(AutomationExecution, rejected_id)
         assert rejected_row.status == "cancelled"
         assert rejected_row.attempt_count == 0
+    finally:
+        verify.close()
+
+
+def test_e2e_notification_delivery_succeeds_via_mocked_smtp(
+    test_db,
+    e2e_context,
+    monkeypatch,
+):
+    _configure_smtp_settings(monkeypatch, enabled=True)
+    connections, sent_messages = _install_fake_smtp(monkeypatch)
+
+    db = test_db()
+    try:
+        member_user = User(
+            email="verified.member@example.com",
+            is_active=True,
+            is_email_verified=True,
+        )
+        db.add(member_user)
+        db.flush()
+        membership = OrganizationMembership(
+            organization_id=e2e_context["org_id"],
+            user_id=member_user.id,
+            role="staff",
+            is_active=True,
+        )
+        db.add(membership)
+        db.commit()
+
+        config = {
+            "action": "send_notification",
+            "recipient_type": "member",
+            "member_id": str(membership.id),
+            "subject": "Quarterly report ready",
+            "message": "Line one.\nLine two for review.",
+        }
+        workflow = create_automation_workflow(
+            db,
+            e2e_context["org_id"],
+            e2e_context["owner_id"],
+            AutomationWorkflowCreate(
+                name="Member Notification E2E",
+                trigger_type="manual",
+                trigger_config={},
+                workflow_config=config,
+            ),
+        )
+        execution = create_automation_execution(
+            db,
+            e2e_context["org_id"],
+            e2e_context["owner_id"],
+            AutomationExecutionCreate(workflow_id=workflow.id),
+        )
+        exec_id = execution.id
+        assert execution.status == "awaiting_approval"
+
+        # Approval moves awaiting_approval -> pending.
+        approve_automation_execution(
+            db,
+            e2e_context["org_id"],
+            exec_id,
+            e2e_context["manager_id"],
+        )
+    finally:
+        db.close()
+
+    summary = run_pending_executions(session_factory=test_db, worker_id="e2e-smtp-ok")
+    assert summary.claimed_count == 1
+    assert summary.completed_count == 1
+    assert summary.retried_count == 0
+    assert summary.failed_count == 0
+
+    expected_mid = f"<uvpilot-exec-{exec_id}@uvpilot.test>"
+    assert len(connections) == 1
+    assert connections[0].host == "smtp.test.local"
+    assert connections[0].port == 587
+    assert "starttls" in connections[0].events
+    assert ("login", "smtp-user-sentinel") in connections[0].events
+    assert len(sent_messages) == 1
+
+    msg = sent_messages[0]
+    assert msg["To"] == "verified.member@example.com"
+    assert msg["Subject"] == "Quarterly report ready"
+    assert msg["Message-ID"] == expected_mid
+    plain_body = msg.get_body(preferencelist=("plain",)).get_content()
+    assert "Line one.\nLine two for review." in plain_body
+    assert "E2E Org" in plain_body
+
+    verify = test_db()
+    try:
+        row = verify.get(AutomationExecution, exec_id)
+        assert row.status == "completed"
+        assert row.attempt_count == 1
+        assert row.error_message is None
+        assert row.completed_at is not None
+        assert row.next_retry_at is None
+        assert row.locked_at is None and row.locked_by is None
+        assert row.output_data == {
+            "recipient_type": "member",
+            "provider": "smtp",
+            "message_id": expected_mid,
+        }
+        logs = _logs_for(verify, exec_id)
+        assert [log.step_name for log in logs] == [
+            "approval",
+            "execution",
+            "send_notification",
+        ]
+        _assert_no_sensitive_data(
+            row,
+            logs,
+            (
+                "verified.member@example.com",
+                "Quarterly report ready",
+                "Line one.",
+                "Line two for review.",
+                "smtp-password-sentinel",
+                "smtp.test.local",
+            ),
+        )
+    finally:
+        verify.close()
+
+
+def test_e2e_notification_transient_smtp_failures_retry_and_complete(
+    test_db,
+    e2e_context,
+    monkeypatch,
+):
+    _configure_smtp_settings(monkeypatch, enabled=True)
+    connections, sent_messages = _install_fake_smtp(
+        monkeypatch,
+        send_side_effect=[
+            smtplib.SMTPServerDisconnected("Connection dropped secret-host-1"),
+            smtplib.SMTPResponseException(451, b"Temporary deferral secret-host-2"),
+            None,
+        ],
+    )
+    t0 = datetime(2026, 12, 29, 14, 0, tzinfo=UTC)
+
+    db = test_db()
+    try:
+        workflow = create_automation_workflow(
+            db,
+            e2e_context["org_id"],
+            e2e_context["owner_id"],
+            AutomationWorkflowCreate(
+                name="Retryable SMTP Notification",
+                trigger_type="manual",
+                trigger_config={},
+                workflow_config=VALID_NOTIFY_CONFIG.copy(),
+            ),
+        )
+        execution = create_automation_execution(
+            db,
+            e2e_context["org_id"],
+            e2e_context["owner_id"],
+            AutomationExecutionCreate(workflow_id=workflow.id),
+        )
+        exec_id = execution.id
+        approve_automation_execution(
+            db,
+            e2e_context["org_id"],
+            exec_id,
+            e2e_context["manager_id"],
+        )
+    finally:
+        db.close()
+
+    expected_mid = f"<uvpilot-exec-{exec_id}@uvpilot.test>"
+
+    # Attempt 1: SMTPServerDisconnected -> pending with +30s backoff.
+    s1 = run_pending_executions(
+        session_factory=test_db,
+        worker_id="e2e-smtp-retry-1",
+        now_provider=lambda: t0,
+    )
+    assert s1.claimed_count == 1 and s1.retried_count == 1
+
+    # Not due yet at +29s.
+    early = run_pending_executions(
+        session_factory=test_db,
+        worker_id="e2e-smtp-retry-early",
+        now_provider=lambda: t0 + timedelta(seconds=29),
+    )
+    assert early.claimed_count == 0
+    assert len(connections) == 1
+
+    verify = test_db()
+    try:
+        after_1 = verify.get(AutomationExecution, exec_id)
+        assert after_1.status == "pending"
+        assert after_1.attempt_count == 1
+        assert after_1.next_retry_at is not None
+        retry_1 = (
+            after_1.next_retry_at.replace(tzinfo=UTC)
+            if after_1.next_retry_at.tzinfo is None
+            else after_1.next_retry_at.astimezone(UTC)
+        )
+        assert retry_1 == t0 + timedelta(seconds=30)
+    finally:
+        verify.close()
+
+    # Attempt 2 at +30s: SMTP 451 -> pending with +60s backoff.
+    s2 = run_pending_executions(
+        session_factory=test_db,
+        worker_id="e2e-smtp-retry-2",
+        now_provider=lambda: t0 + timedelta(seconds=30),
+    )
+    assert s2.claimed_count == 1 and s2.retried_count == 1
+
+    verify = test_db()
+    try:
+        after_2 = verify.get(AutomationExecution, exec_id)
+        assert after_2.status == "pending"
+        assert after_2.attempt_count == 2
+        retry_2 = (
+            after_2.next_retry_at.replace(tzinfo=UTC)
+            if after_2.next_retry_at.tzinfo is None
+            else after_2.next_retry_at.astimezone(UTC)
+        )
+        assert retry_2 == t0 + timedelta(seconds=90)
+    finally:
+        verify.close()
+
+    # Attempt 3 at +90s: succeeds.
+    s3 = run_pending_executions(
+        session_factory=test_db,
+        worker_id="e2e-smtp-retry-3",
+        now_provider=lambda: t0 + timedelta(seconds=90),
+    )
+    assert s3.claimed_count == 1 and s3.completed_count == 1
+    assert len(connections) == 3
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["Message-ID"] == expected_mid
+
+    verify = test_db()
+    try:
+        final = verify.get(AutomationExecution, exec_id)
+        assert final.status == "completed"
+        assert final.attempt_count == 3
+        assert final.error_message is None
+        assert final.next_retry_at is None
+        assert final.locked_at is None and final.locked_by is None
+        assert final.output_data == {
+            "recipient_type": "organization",
+            "provider": "smtp",
+            "message_id": expected_mid,
+        }
+        logs = _logs_for(verify, exec_id)
+        assert [log.step_name for log in logs] == [
+            "approval",
+            "execution",
+            "send_notification",
+            "execution",
+            "send_notification",
+            "execution",
+            "send_notification",
+        ]
+        attempt_logs = [log for log in logs if log.step_name == "send_notification"]
+        assert [log.log_level for log in attempt_logs] == ["warning", "warning", "info"]
+        assert [log.details["attempt_number"] for log in attempt_logs] == [1, 2, 3]
+        assert attempt_logs[0].details["error_code"] == "smtp_transient_error"
+        assert attempt_logs[1].details["error_code"] == "smtp_transient_error"
+        assert attempt_logs[2].details["status"] == "completed"
+        _assert_no_sensitive_data(
+            final,
+            logs,
+            (
+                "e2e-org@example.com",
+                VALID_NOTIFY_CONFIG["subject"],
+                VALID_NOTIFY_CONFIG["message"],
+                "secret-host-1",
+                "secret-host-2",
+                "smtp-password-sentinel",
+            ),
+        )
+    finally:
+        verify.close()
+
+
+@pytest.mark.parametrize(
+    ("smtp_exc", "expected_code", "raw_secret"),
+    [
+        (
+            smtplib.SMTPAuthenticationError(535, b"Bad credentials raw-secret-pass"),
+            "smtp_auth_failed",
+            "raw-secret-pass",
+        ),
+        (
+            smtplib.SMTPResponseException(550, b"Mailbox unavailable raw-secret-rcpt"),
+            "smtp_permanent_error",
+            "raw-secret-rcpt",
+        ),
+    ],
+)
+def test_e2e_notification_permanent_smtp_failure_does_not_retry_or_leak(
+    test_db,
+    e2e_context,
+    monkeypatch,
+    smtp_exc,
+    expected_code,
+    raw_secret,
+):
+    _configure_smtp_settings(monkeypatch, enabled=True)
+    connections, sent_messages = _install_fake_smtp(monkeypatch, send_side_effect=smtp_exc)
+
+    db = test_db()
+    try:
+        workflow = create_automation_workflow(
+            db,
+            e2e_context["org_id"],
+            e2e_context["owner_id"],
+            AutomationWorkflowCreate(
+                name="Permanent SMTP Failure",
+                trigger_type="manual",
+                trigger_config={},
+                workflow_config=VALID_NOTIFY_CONFIG.copy(),
+            ),
+        )
+        execution = create_automation_execution(
+            db,
+            e2e_context["org_id"],
+            e2e_context["owner_id"],
+            AutomationExecutionCreate(workflow_id=workflow.id),
+        )
+        exec_id = execution.id
+        approve_automation_execution(
+            db,
+            e2e_context["org_id"],
+            exec_id,
+            e2e_context["manager_id"],
+        )
+    finally:
+        db.close()
+
+    summary = run_pending_executions(session_factory=test_db, worker_id="e2e-smtp-perm")
+    assert summary.claimed_count == 1
+    assert summary.failed_count == 1
+    assert summary.retried_count == 0
+    assert len(connections) == 1
+    assert sent_messages == []
+
+    # Subsequent tick must not retry.
+    follow_up = run_pending_executions(session_factory=test_db, worker_id="e2e-smtp-perm-2")
+    assert follow_up.claimed_count == 0
+    assert len(connections) == 1
+
+    verify = test_db()
+    try:
+        row = verify.get(AutomationExecution, exec_id)
+        assert row.status == "failed"
+        assert row.attempt_count == 1
+        assert row.next_retry_at is None
+        assert row.completed_at is not None
+        assert row.locked_at is None and row.locked_by is None
+        logs = _logs_for(verify, exec_id)
+        assert logs[-1].step_name == "send_notification"
+        assert logs[-1].log_level == "error"
+        assert logs[-1].details["error_code"] == expected_code
+        _assert_no_sensitive_data(
+            row,
+            logs,
+            (
+                raw_secret,
+                "e2e-org@example.com",
+                VALID_NOTIFY_CONFIG["subject"],
+                VALID_NOTIFY_CONFIG["message"],
+                "smtp-password-sentinel",
+                "smtp.test.local",
+                "Bad credentials",
+                "Mailbox unavailable",
+            ),
+        )
+    finally:
+        verify.close()
+
+
+def test_e2e_notification_retry_exhaustion_stops_at_max_attempts(
+    test_db,
+    e2e_context,
+    monkeypatch,
+):
+    _configure_smtp_settings(monkeypatch, enabled=True)
+    connections, sent_messages = _install_fake_smtp(
+        monkeypatch,
+        send_side_effect=[
+            smtplib.SMTPServerDisconnected("drop-1"),
+            smtplib.SMTPResponseException(450, b"defer-2"),
+            smtplib.SMTPConnectError(421, b"busy-3"),
+        ],
+    )
+    t0 = datetime(2026, 12, 29, 15, 0, tzinfo=UTC)
+
+    db = test_db()
+    try:
+        workflow = create_automation_workflow(
+            db,
+            e2e_context["org_id"],
+            e2e_context["owner_id"],
+            AutomationWorkflowCreate(
+                name="Retry Exhaustion Workflow",
+                trigger_type="manual",
+                trigger_config={},
+                workflow_config=VALID_NOTIFY_CONFIG.copy(),
+            ),
+        )
+        execution = create_automation_execution(
+            db,
+            e2e_context["org_id"],
+            e2e_context["owner_id"],
+            AutomationExecutionCreate(workflow_id=workflow.id),
+        )
+        exec_id = execution.id
+        assert execution.max_attempts == 3
+        approve_automation_execution(
+            db,
+            e2e_context["org_id"],
+            exec_id,
+            e2e_context["manager_id"],
+        )
+    finally:
+        db.close()
+
+    r1 = run_pending_executions(
+        session_factory=test_db, worker_id="e2e-exhaust-1", now_provider=lambda: t0
+    )
+    r2 = run_pending_executions(
+        session_factory=test_db,
+        worker_id="e2e-exhaust-2",
+        now_provider=lambda: t0 + timedelta(seconds=30),
+    )
+    r3 = run_pending_executions(
+        session_factory=test_db,
+        worker_id="e2e-exhaust-3",
+        now_provider=lambda: t0 + timedelta(seconds=90),
+    )
+    r4 = run_pending_executions(
+        session_factory=test_db,
+        worker_id="e2e-exhaust-4",
+        now_provider=lambda: t0 + timedelta(hours=1),
+    )
+
+    assert (r1.retried_count, r2.retried_count, r3.failed_count, r4.claimed_count) == (1, 1, 1, 0)
+    assert len(connections) == 3
+    assert sent_messages == []
+
+    verify = test_db()
+    try:
+        row = verify.get(AutomationExecution, exec_id)
+        assert row.status == "failed"
+        assert row.attempt_count == 3
+        assert row.next_retry_at is None
+        assert row.completed_at is not None
+        logs = _logs_for(verify, exec_id)
+        notif_logs = [log for log in logs if log.step_name == "send_notification"]
+        assert [log.log_level for log in notif_logs] == ["warning", "warning", "error"]
+        assert [log.details["attempt_number"] for log in notif_logs] == [1, 2, 3]
+        assert notif_logs[-1].details["error_code"] == "smtp_transient_error"
+        _assert_no_sensitive_data(
+            row,
+            logs,
+            ("drop-1", "defer-2", "busy-3", "e2e-org@example.com", "smtp-password-sentinel"),
+        )
+    finally:
+        verify.close()
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_status", "expected_detail_key", "expected_detail_value"),
+    [
+        ("cross_org_member", "failed", "error_code", "recipient_not_found"),
+        ("inactive_org", "cancelled", "reason", "organization_inactive"),
+        ("inactive_membership", "failed", "error_code", "recipient_inactive"),
+        ("inactive_user", "failed", "error_code", "recipient_inactive"),
+        ("unverified_user", "failed", "error_code", "recipient_unverified"),
+    ],
+)
+def test_e2e_notification_enforces_org_isolation_and_recipient_authorization(
+    test_db,
+    e2e_context,
+    monkeypatch,
+    case,
+    expected_status,
+    expected_detail_key,
+    expected_detail_value,
+):
+    _configure_smtp_settings(monkeypatch, enabled=True)
+    smtp_mock = Mock(side_effect=AssertionError("SMTP must never be called"))
+    monkeypatch.setattr(smtplib, "SMTP", smtp_mock)
+
+    db = test_db()
+    try:
+        other_user = User(
+            email="target@example.com",
+            is_active=(case != "inactive_user"),
+            is_email_verified=(case != "unverified_user"),
+        )
+        db.add(other_user)
+        db.flush()
+
+        membership_org_id = (
+            e2e_context["other_org_id"] if case == "cross_org_member" else e2e_context["org_id"]
+        )
+        membership = OrganizationMembership(
+            organization_id=membership_org_id,
+            user_id=other_user.id,
+            role="staff",
+            is_active=(case != "inactive_membership"),
+        )
+        db.add(membership)
+        db.commit()
+
+        workflow = create_automation_workflow(
+            db,
+            e2e_context["org_id"],
+            e2e_context["owner_id"],
+            AutomationWorkflowCreate(
+                name=f"Auth Case {case}",
+                trigger_type="manual",
+                trigger_config={},
+                workflow_config={
+                    "action": "send_notification",
+                    "recipient_type": "member",
+                    "member_id": str(membership.id),
+                    "subject": "Authorization check",
+                    "message": "Should never be sent.",
+                },
+            ),
+        )
+        execution = create_automation_execution(
+            db,
+            e2e_context["org_id"],
+            e2e_context["owner_id"],
+            AutomationExecutionCreate(workflow_id=workflow.id),
+        )
+        exec_id = execution.id
+        approve_automation_execution(
+            db,
+            e2e_context["org_id"],
+            exec_id,
+            e2e_context["manager_id"],
+        )
+
+        if case == "inactive_org":
+            org = db.get(Organization, e2e_context["org_id"])
+            org.is_active = False
+            db.commit()
+    finally:
+        db.close()
+
+    run_pending_executions(session_factory=test_db, worker_id=f"e2e-auth-{case}")
+    smtp_mock.assert_not_called()
+
+    verify = test_db()
+    try:
+        row = verify.get(AutomationExecution, exec_id)
+        assert row.status == expected_status
+        logs = _logs_for(verify, exec_id)
+        assert logs[-1].details[expected_detail_key] == expected_detail_value
+        _assert_no_sensitive_data(
+            row,
+            logs,
+            ("target@example.com", "Authorization check", "Should never be sent."),
+        )
     finally:
         verify.close()
 

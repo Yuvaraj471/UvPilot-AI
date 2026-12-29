@@ -1,3 +1,6 @@
+import re
+import smtplib
+import ssl
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -10,6 +13,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.organization import Organization
 from app.models.organization_membership import OrganizationMembership
 from app.models.user import User
@@ -22,11 +26,13 @@ from app.schemas.automation_action import (
     validate_action_configuration,
 )
 from app.services.analytics_service import get_business_analytics
+from app.services.email_service import send_automation_notification_email
 
 MAX_ERROR_MESSAGE_LENGTH = 2000
 MAX_RESULT_MESSAGE_LENGTH = 2000
 MAX_ERROR_CODE_LENGTH = 100
 DEFAULT_ANALYTICS_WINDOW_DAYS = 30
+_DOMAIN_PATTERN = re.compile(r"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*$")
 _ALLOWED_NOTIFICATION_CONFIG_KEYS = frozenset(
     {"action", "recipient_type", "member_id", "subject", "message"}
 )
@@ -499,8 +505,139 @@ def _validate_resolved_email(raw_email: object, *, missing_message: str) -> str:
     return email
 
 
+@runtime_checkable
+class NotificationDeliveryService(Protocol):
+    """Contract implemented by notification delivery providers."""
+
+    def __call__(
+        self,
+        *,
+        to_email: str,
+        subject: str,
+        message: str,
+        organization_name: str,
+        message_id: str | None = None,
+    ) -> dict[str, Any] | str | None:
+        """Deliver an authorized notification and return optional non-PII metadata."""
+        ...
+
+
+def build_notification_message_id(
+    execution_id: UUID,
+    *,
+    from_email: str | None = None,
+) -> str:
+    """Build a deterministic RFC 5322 Message-ID from an execution UUID.
+
+    Aids correlation and client deduplication, but SMTP delivery remains
+    at-least-once and does not guarantee exactly-once delivery.
+    """
+
+    sender = from_email if from_email is not None else settings.SMTP_FROM_EMAIL
+    raw_domain = (
+        sender.rsplit("@", 1)[-1].strip().lower()
+        if isinstance(sender, str) and "@" in sender
+        else ""
+    )
+    domain = raw_domain if raw_domain and _DOMAIN_PATTERN.fullmatch(raw_domain) else "uvpilot.local"
+    return f"<uvpilot-exec-{execution_id}@{domain}>"
+
+
+class SmtpNotificationDeliveryService:
+    """SMTP delivery adapter delegating to email_service with safe error classification.
+
+    Note on ambiguous failures: timeouts or disconnects during SMTP transmission
+    can occur after the remote server accepts the message. Retrying those
+    failures improves delivery reliability but may result in duplicate emails
+    (at-least-once delivery semantics).
+    """
+
+    def __call__(
+        self,
+        *,
+        to_email: str,
+        subject: str,
+        message: str,
+        organization_name: str,
+        message_id: str | None = None,
+    ) -> dict[str, str]:
+        try:
+            used_message_id = send_automation_notification_email(
+                to_email=to_email,
+                subject=subject,
+                message=message,
+                organization_name=organization_name,
+                message_id=message_id,
+            )
+        except RuntimeError as exc:
+            raise PermanentExecutionError(
+                "Notification SMTP delivery is not configured.",
+                code="notification_delivery_not_configured",
+            ) from exc
+        except ValueError as exc:
+            raise PermanentExecutionError(
+                "Notification payload failed validation.",
+                code="invalid_notification_payload",
+            ) from exc
+        except smtplib.SMTPAuthenticationError as exc:
+            raise PermanentExecutionError(
+                "SMTP authentication failed while delivering notification.",
+                code="smtp_auth_failed",
+            ) from exc
+        except ssl.SSLError as exc:
+            raise PermanentExecutionError(
+                "SMTP TLS/SSL error while delivering notification.",
+                code="smtp_tls_error",
+            ) from exc
+        except smtplib.SMTPRecipientsRefused as exc:
+            codes = [
+                details[0]
+                for details in exc.recipients.values()
+                if isinstance(details, tuple) and details and isinstance(details[0], int)
+            ]
+            if codes and len(codes) == len(exc.recipients) and all(400 <= c < 500 for c in codes):
+                raise RetryableExecutionError(
+                    "Temporary SMTP refusal while delivering notification.",
+                    code="smtp_transient_error",
+                ) from exc
+            raise PermanentExecutionError(
+                "Notification recipient was refused by SMTP server.",
+                code="smtp_recipient_refused",
+            ) from exc
+        except (
+            smtplib.SMTPServerDisconnected,
+            smtplib.SMTPConnectError,
+            TimeoutError,
+            ConnectionError,
+        ) as exc:
+            raise RetryableExecutionError(
+                "Temporary network or SMTP failure while delivering notification.",
+                code="smtp_transient_error",
+            ) from exc
+        except smtplib.SMTPResponseException as exc:
+            if isinstance(exc.smtp_code, int) and 400 <= exc.smtp_code < 500:
+                raise RetryableExecutionError(
+                    "Temporary SMTP response error while delivering notification.",
+                    code="smtp_transient_error",
+                ) from exc
+            raise PermanentExecutionError(
+                "SMTP server permanently rejected the notification.",
+                code="smtp_permanent_error",
+            ) from exc
+        except Exception as exc:
+            raise PermanentExecutionError(
+                "Failed to deliver notification.",
+                code="notification_delivery_failed",
+            ) from exc
+
+        return {
+            "provider": "smtp",
+            "message_id": used_message_id,
+        }
+
+
 class SendNotificationExecutor:
-    """Foundation executor enforcing org-scoped recipient rules without sending email."""
+    """Executor enforcing org-scoped recipient authorization before delivery."""
 
     action_name: Literal["send_notification"] = "send_notification"
 
@@ -508,7 +645,7 @@ class SendNotificationExecutor:
         self,
         session_factory: Callable[[], Session] | None = None,
         *,
-        delivery_service: Callable[..., Any] | None = None,
+        delivery_service: NotificationDeliveryService | Callable[..., Any] | None = None,
     ) -> None:
         if session_factory is not None and not callable(session_factory):
             raise TypeError("session_factory must be callable.")
@@ -668,12 +805,15 @@ class SendNotificationExecutor:
                 code="notification_delivery_not_configured",
             )
 
+        message_id = build_notification_message_id(context.execution_id)
+
         try:
-            self._delivery_service(
+            delivery_meta = self._delivery_service(
                 to_email=resolved.email,
                 subject=request.subject,
                 message=request.message,
                 organization_name=resolved.organization_name,
+                message_id=message_id,
             )
         except AutomationExecutionError:
             raise
@@ -683,9 +823,23 @@ class SendNotificationExecutor:
                 code="notification_delivery_failed",
             ) from exc
 
+        result_data: dict[str, Any] = {
+            "recipient_type": resolved.recipient_type,
+            "message_id": message_id,
+        }
+        if isinstance(delivery_meta, dict):
+            provider = delivery_meta.get("provider")
+            if isinstance(provider, str) and provider.strip():
+                result_data["provider"] = provider.strip()
+            returned_message_id = delivery_meta.get("message_id")
+            if isinstance(returned_message_id, str) and returned_message_id.strip():
+                result_data["message_id"] = returned_message_id.strip()
+        elif isinstance(delivery_meta, str) and delivery_meta.strip():
+            result_data["message_id"] = delivery_meta.strip()
+
         return ExecutionResult(
             message=f"Notification sent to authorized {resolved.recipient_type} recipient.",
-            data={"recipient_type": resolved.recipient_type},
+            data=result_data,
             success=True,
         )
 
@@ -758,12 +912,31 @@ class ActionExecutorRegistry:
 def build_default_executor_registry(
     *,
     session_factory: Callable[[], Session] | None = None,
+    notification_delivery_service: NotificationDeliveryService | Callable[..., Any] | None = None,
 ) -> ActionExecutorRegistry:
-    """Build a fresh registry with concrete and placeholder action executors."""
+    """Build a fresh registry with concrete action executors.
+
+    Notification delivery uses SMTP only when explicitly enabled via
+    ``settings.AUTOMATION_NOTIFICATIONS_ENABLED`` (defaults to ``False``)
+    or when a caller explicitly injects ``notification_delivery_service``.
+    """
+
+    resolved_delivery: NotificationDeliveryService | Callable[..., Any] | None
+    if notification_delivery_service is not None:
+        resolved_delivery = notification_delivery_service
+    elif settings.AUTOMATION_NOTIFICATIONS_ENABLED:
+        resolved_delivery = SmtpNotificationDeliveryService()
+    else:
+        resolved_delivery = None
 
     registry = ActionExecutorRegistry()
     registry.register(ReadBusinessDataExecutor(session_factory=session_factory))
-    registry.register(SendNotificationExecutor(session_factory=session_factory))
+    registry.register(
+        SendNotificationExecutor(
+            session_factory=session_factory,
+            delivery_service=resolved_delivery,
+        )
+    )
 
     expected_actions = tuple(sorted(ACTION_CONFIG_SCHEMAS))
     if registry.list_actions() != expected_actions:
