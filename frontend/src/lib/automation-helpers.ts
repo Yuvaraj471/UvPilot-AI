@@ -401,3 +401,15 @@ export function formatJsonPretty(value: unknown): string {
     return "{}";
   }
 }
+
+export {
+  EXECUTION_ACTION_REASON_MAX,
+  canCancelExecution,
+  canRetryExecution,
+  formatAttemptCount,
+  getManualRetryGuidance,
+  isExecutionPotentiallyStale,
+  validateOptionalActionReason,
+  type ExecutionLifecycleCandidate,
+  type ExecutionStaleCandidate,
+} from "@/lib/execution-controls";

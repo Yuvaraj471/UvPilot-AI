@@ -44,17 +44,34 @@ async function handleProxy(
   const originError = enforceSameOrigin(request);
   if (originError) return originError;
 
+  const { path } = await context.params;
+  if (!path || path.length === 0) {
+    return NextResponse.json({ detail: "API path is required." }, { status: 400 });
+  }
+
+  // Narrowly allow only GET /health/ready (intentionally unauthenticated, org-independent).
+  if (path.length === 2 && path[0] === "health" && path[1] === "ready") {
+    if (request.method !== "GET") {
+      return NextResponse.json(
+        { detail: "Method not allowed." },
+        { status: 405, headers: { Allow: "GET" } }
+      );
+    }
+
+    try {
+      const backendRes = await fetchFastApi("/health/ready", { method: "GET" });
+      return relayBackendResponse(backendRes);
+    } catch {
+      return backendUnavailableResponse();
+    }
+  }
+
   const token = await getSessionToken();
   if (!token) {
     return NextResponse.json(
       { detail: "Authentication required." },
       { status: 401 }
     );
-  }
-
-  const { path } = await context.params;
-  if (!path || path.length === 0) {
-    return NextResponse.json({ detail: "API path is required." }, { status: 400 });
   }
 
   if (!ALLOWED_ROOT_SEGMENTS.has(path[0]) || !path.every(isSafeSegment)) {

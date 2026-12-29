@@ -172,9 +172,13 @@ export interface AutomationExecutionResponse {
   requires_approval: boolean;
   approved_by: string | null;
   approved_at: string | null;
+  attempt_count: number;
+  max_attempts: number;
+  next_retry_at: string | null;
   started_at: string | null;
   completed_at: string | null;
   created_at: string;
+  updated_at: string;
 }
 
 export interface AutomationExecutionListResponse {
@@ -204,4 +208,48 @@ export interface AutomationExecutionLogListResponse {
 
 export interface AutomationExecutionReject {
   reason: string;
+}
+
+export interface AutomationExecutionCancel {
+  reason?: string | null;
+}
+
+export interface AutomationExecutionRetry {
+  reason?: string | null;
+}
+
+export interface AutomationExecutionSummaryResponse {
+  total: number;
+  pending: number;
+  running: number;
+  awaiting_approval: number;
+  completed: number;
+  failed: number;
+  cancelled: number;
+  scheduled_retries: number;
+  retry_due: number;
+  failed_retry_eligible: number;
+  exhausted_attempts: number;
+  stale_running: number;
+  oldest_pending_at: string | null;
+  oldest_running_at: string | null;
+  lease_timeout_seconds: number;
+  generated_at: string;
+}
+
+export type ReadinessStatus = "ready" | "degraded" | "not_ready";
+export type DatabaseReadiness = "available" | "unavailable";
+export type SchedulerReadiness = "running" | "stopped";
+export type AutomationRunnerReadiness = "unknown";
+
+export interface ReadinessChecks {
+  database: DatabaseReadiness;
+  scheduler: SchedulerReadiness;
+  automation_runner: AutomationRunnerReadiness;
+}
+
+export interface ReadinessResponse {
+  status: ReadinessStatus;
+  application: string;
+  checks: ReadinessChecks;
 }
