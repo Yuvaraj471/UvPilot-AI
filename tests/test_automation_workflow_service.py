@@ -92,6 +92,14 @@ def automation_context(test_db):
     return context
 
 
+VALID_NOTIFICATION_CONFIG = {
+    "action": "send_notification",
+    "recipient_type": "organization",
+    "subject": "Lead follow-up",
+    "message": "A new lead is ready for follow-up.",
+}
+
+
 def _workflow_data(
     name="Lead Follow-up",
     trigger_type="manual",
@@ -111,7 +119,7 @@ def _workflow_data(
         description="Follow up with new leads.",
         trigger_type=trigger_type,
         trigger_config=trigger_config,
-        workflow_config={"action": "send_notification"},
+        workflow_config=VALID_NOTIFICATION_CONFIG.copy(),
     )
 
 
@@ -400,6 +408,116 @@ def test_update_automation_workflow_rejects_null_name(
 
         assert workflow.name == "Lead Follow-up"
 
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize(
+    "invalid_config",
+    [
+        {},
+        {"action": ""},
+        {"action": "   "},
+        {"action": "unsupported_action"},
+        {"action": "read_business_data", "extra": "not_allowed"},
+        {"action": "send_notification", "recipient": "someone@example.com"},
+    ],
+)
+def test_create_automation_workflow_rejects_invalid_action(
+    test_db,
+    automation_context,
+    invalid_config,
+):
+    db = test_db()
+
+    try:
+        workflow_data = AutomationWorkflowCreate(
+            name="Invalid Action Workflow",
+            trigger_type="manual",
+            trigger_config={},
+            workflow_config=invalid_config,
+        )
+
+        with pytest.raises(ValueError):
+            create_automation_workflow(
+                db,
+                automation_context["organization_id"],
+                automation_context["user_id"],
+                workflow_data,
+            )
+
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize(
+    "invalid_config",
+    [
+        {},
+        {"action": ""},
+        {"action": "   "},
+        {"action": "unsupported_action"},
+        {"action": "read_business_data", "extra": "not_allowed"},
+        {"action": "send_notification", "recipient": "someone@example.com"},
+    ],
+)
+def test_update_automation_workflow_rejects_invalid_action(
+    test_db,
+    automation_context,
+    invalid_config,
+):
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(db, automation_context)
+
+        with pytest.raises(ValueError):
+            update_automation_workflow(
+                db,
+                workflow,
+                AutomationWorkflowUpdate(workflow_config=invalid_config),
+                automation_context["organization_id"],
+            )
+
+        assert workflow.workflow_config == VALID_NOTIFICATION_CONFIG
+
+    finally:
+        db.close()
+
+
+def test_create_and_update_workflow_normalize_action_whitespace(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        workflow_data = AutomationWorkflowCreate(
+            name="Normalized Action Workflow",
+            trigger_type="manual",
+            trigger_config={},
+            workflow_config={"action": "  read_business_data  "},
+        )
+        workflow = create_automation_workflow(
+            db,
+            automation_context["organization_id"],
+            automation_context["user_id"],
+            workflow_data,
+        )
+        assert workflow.workflow_config == {"action": "read_business_data"}
+
+        updated = update_automation_workflow(
+            db,
+            workflow,
+            AutomationWorkflowUpdate(
+                workflow_config={
+                    **VALID_NOTIFICATION_CONFIG,
+                    "action": " send_notification ",
+                }
+            ),
+            automation_context["organization_id"],
+        )
+        assert updated.workflow_config == VALID_NOTIFICATION_CONFIG
     finally:
         db.close()
 

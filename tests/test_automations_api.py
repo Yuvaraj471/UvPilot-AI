@@ -193,6 +193,14 @@ def create_owner_organization(
     return auth_headers, organization, headers
 
 
+VALID_NOTIFICATION_CONFIG = {
+    "action": "send_notification",
+    "recipient_type": "organization",
+    "subject": "Lead follow-up",
+    "message": "Follow up with qualified leads.",
+}
+
+
 def create_workflow(client, headers, **overrides):
     """Create an automation workflow through the API."""
 
@@ -201,7 +209,7 @@ def create_workflow(client, headers, **overrides):
         "description": "Follow up with qualified leads.",
         "trigger_type": "event",
         "trigger_config": {"event": "lead.created"},
-        "workflow_config": {"steps": [{"action": "notify"}]},
+        "workflow_config": VALID_NOTIFICATION_CONFIG.copy(),
     }
 
     data.update(overrides)
@@ -238,7 +246,7 @@ def test_create_automation_success(client, monkeypatch):
     assert data["name"] == "Lead Follow-up"
     assert data["trigger_type"] == "event"
     assert data["trigger_config"] == {"event": "lead.created"}
-    assert data["workflow_config"] == {"steps": [{"action": "notify"}]}
+    assert data["workflow_config"] == VALID_NOTIFICATION_CONFIG
     assert data["is_active"] is True
     assert data["organization_id"] == organization.json()["id"]
 
@@ -259,7 +267,7 @@ def test_create_automation_uses_default_values(client, monkeypatch):
         description=None,
         trigger_type="manual",
         trigger_config={},
-        workflow_config={},
+        workflow_config={"action": "read_business_data"},
     )
 
     assert response.status_code == 201, response.text
@@ -268,8 +276,74 @@ def test_create_automation_uses_default_values(client, monkeypatch):
 
     assert data["trigger_type"] == "manual"
     assert data["trigger_config"] == {}
-    assert data["workflow_config"] == {}
+    assert data["workflow_config"] == {"action": "read_business_data"}
     assert data["description"] is None
+
+
+@pytest.mark.parametrize(
+    "invalid_config",
+    [
+        {},
+        {"action": ""},
+        {"action": "   "},
+        {"action": "unsupported_action"},
+        {"steps": [{"action": "notify"}]},
+    ],
+)
+def test_create_automation_rejects_invalid_workflow_action(
+    client,
+    monkeypatch,
+    invalid_config,
+):
+    _, _, headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "automation_bad_action@example.com",
+        "Automation Bad Action Agency",
+        "automation_bad_action@example.com",
+    )
+
+    response = create_workflow(
+        client,
+        headers,
+        workflow_config=invalid_config,
+    )
+
+    assert response.status_code == 422, response.text
+
+
+def test_update_automation_validates_workflow_action(client, monkeypatch):
+    _, _, headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "automation_update_action@example.com",
+        "Automation Update Action Agency",
+        "automation_update_action@example.com",
+    )
+
+    created = create_workflow(client, headers)
+    assert created.status_code == 201, created.text
+    workflow_id = created.json()["id"]
+
+    valid_update = client.patch(
+        f"/api/v1/automations/{workflow_id}",
+        headers=headers,
+        json={"workflow_config": {"action": "read_business_data"}},
+    )
+    assert valid_update.status_code == 200, valid_update.text
+    assert valid_update.json()["workflow_config"] == {"action": "read_business_data"}
+
+    for invalid_config in ({}, {"action": ""}, {"action": "   "}, {"action": "unknown"}):
+        bad_update = client.patch(
+            f"/api/v1/automations/{workflow_id}",
+            headers=headers,
+            json={"workflow_config": invalid_config},
+        )
+        assert bad_update.status_code == 422, bad_update.text
+
+    fetched = client.get(f"/api/v1/automations/{workflow_id}", headers=headers)
+    assert fetched.status_code == 200
+    assert fetched.json()["workflow_config"] == {"action": "read_business_data"}
 
 
 def test_create_automation_normalizes_name_and_description(

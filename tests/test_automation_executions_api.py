@@ -678,7 +678,12 @@ def test_manager_can_approve_execution(client, monkeypatch, test_db):
     workflow = create_workflow(
         client,
         owner_headers,
-        workflow_config={"action": "send_notification"},
+        workflow_config={
+            "action": "send_notification",
+            "recipient_type": "organization",
+            "subject": "Approval notification",
+            "message": "Please review this automation execution.",
+        },
     )
     assert workflow.status_code == 201, workflow.text
 
@@ -738,7 +743,12 @@ def test_requester_cannot_approve_own_execution(client, monkeypatch):
     workflow = create_workflow(
         client,
         headers,
-        workflow_config={"action": "send_notification"},
+        workflow_config={
+            "action": "send_notification",
+            "recipient_type": "organization",
+            "subject": "Approval notification",
+            "message": "Please review this automation execution.",
+        },
     )
     assert workflow.status_code == 201, workflow.text
 
@@ -769,7 +779,12 @@ def test_staff_cannot_approve_execution(client, monkeypatch, test_db):
     workflow = create_workflow(
         client,
         owner_headers,
-        workflow_config={"action": "send_notification"},
+        workflow_config={
+            "action": "send_notification",
+            "recipient_type": "organization",
+            "subject": "Approval notification",
+            "message": "Please review this automation execution.",
+        },
     )
     assert workflow.status_code == 201, workflow.text
 
@@ -825,7 +840,12 @@ def test_staff_cannot_reject_execution(client, monkeypatch, test_db):
     workflow = create_workflow(
         client,
         owner_headers,
-        workflow_config={"action": "send_notification"},
+        workflow_config={
+            "action": "send_notification",
+            "recipient_type": "organization",
+            "subject": "Approval notification",
+            "message": "Please review this automation execution.",
+        },
     )
     assert workflow.status_code == 201, workflow.text
 
@@ -890,9 +910,7 @@ def test_staff_cannot_reject_execution(client, monkeypatch, test_db):
         headers=owner_org_headers,
     )
     assert logs.status_code == 200, logs.text
-    assert not any(
-        log["step_name"] == "rejection" for log in logs.json()["items"]
-    )
+    assert not any(log["step_name"] == "rejection" for log in logs.json()["items"])
 
 
 def test_manager_can_reject_execution(client, monkeypatch, test_db):
@@ -907,7 +925,12 @@ def test_manager_can_reject_execution(client, monkeypatch, test_db):
     workflow = create_workflow(
         client,
         owner_headers,
-        workflow_config={"action": "send_notification"},
+        workflow_config={
+            "action": "send_notification",
+            "recipient_type": "organization",
+            "subject": "Approval notification",
+            "message": "Please review this automation execution.",
+        },
     )
     assert workflow.status_code == 201, workflow.text
 
@@ -969,7 +992,12 @@ def test_approved_execution_cannot_be_approved_again(
     workflow = create_workflow(
         client,
         owner_headers,
-        workflow_config={"action": "send_notification"},
+        workflow_config={
+            "action": "send_notification",
+            "recipient_type": "organization",
+            "subject": "Approval notification",
+            "message": "Please review this automation execution.",
+        },
     )
     assert workflow.status_code == 201, workflow.text
 

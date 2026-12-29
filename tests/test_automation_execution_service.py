@@ -100,6 +100,14 @@ def automation_context(test_db):
     return context
 
 
+VALID_NOTIFICATION_CONFIG = {
+    "action": "send_notification",
+    "recipient_type": "organization",
+    "subject": "Lead follow-up",
+    "message": "A new lead requires follow-up.",
+}
+
+
 def _create_workflow(
     db,
     context,
@@ -107,12 +115,15 @@ def _create_workflow(
     trigger_type="manual",
     action="read_business_data",
 ):
+    workflow_config = (
+        VALID_NOTIFICATION_CONFIG.copy() if action == "send_notification" else {"action": action}
+    )
     workflow_data = AutomationWorkflowCreate(
         name=name,
         description="Follow up with new leads.",
         trigger_type=trigger_type,
         trigger_config={"event": "lead.created"},
-        workflow_config={"action": action},
+        workflow_config=workflow_config,
     )
 
     return create_automation_workflow(
@@ -1335,7 +1346,7 @@ def test_dispatch_business_event_isolates_organizations(
             name="Other Organization Lead Workflow",
             trigger_type="event",
             trigger_config={"event": "lead.created"},
-            workflow_config={"action": "send_notification"},
+            workflow_config=VALID_NOTIFICATION_CONFIG.copy(),
             created_by=automation_context["user_id"],
             is_active=True,
         )
@@ -1682,12 +1693,17 @@ def test_dispatch_business_event_skips_unsupported_action(
     db = test_db()
 
     try:
-        _create_workflow(
-            db,
-            automation_context,
+        legacy_workflow = AutomationWorkflow(
+            organization_id=automation_context["organization_id"],
+            name="Legacy Unsupported Action Workflow",
             trigger_type="event",
-            action="unsupported_action",
+            trigger_config={"event": "lead.created"},
+            workflow_config={"action": "unsupported_action"},
+            created_by=automation_context["user_id"],
+            is_active=True,
         )
+        db.add(legacy_workflow)
+        db.commit()
 
         event_data = _create_business_event(
             automation_context,
@@ -1698,5 +1714,194 @@ def test_dispatch_business_event_skips_unsupported_action(
 
         assert executions == []
 
+    finally:
+        db.close()
+
+
+def test_dispatch_business_event_skips_malformed_event_workflow(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        bad_workflow = AutomationWorkflow(
+            organization_id=automation_context["organization_id"],
+            name="Malformed Event Workflow",
+            trigger_type="event",
+            trigger_config={"event": "nonexistent.event"},
+            workflow_config=VALID_NOTIFICATION_CONFIG.copy(),
+            created_by=automation_context["user_id"],
+            is_active=True,
+        )
+        db.add(bad_workflow)
+        db.commit()
+
+        good_workflow = _create_workflow(
+            db,
+            automation_context,
+            trigger_type="event",
+            action="send_notification",
+        )
+        good_workflow_id = good_workflow.id
+
+        event_data = _create_business_event(
+            automation_context,
+            payload={"lead_id": "lead-004"},
+        )
+
+        first = dispatch_business_event(db, event_data)
+        second = dispatch_business_event(db, event_data)
+
+        assert len(first) == 1
+        assert first[0].workflow_id == good_workflow_id
+        assert second == []
+    finally:
+        db.close()
+
+    verify_db = test_db()
+    try:
+        persisted = (
+            verify_db.query(AutomationExecution)
+            .filter(AutomationExecution.workflow_id == good_workflow_id)
+            .all()
+        )
+        assert len(persisted) == 1
+    finally:
+        verify_db.close()
+
+
+def test_manual_execution_captures_independent_action_snapshot(
+    test_db,
+    automation_context,
+):
+    from app.schemas.automation_workflow import AutomationWorkflowUpdate
+    from app.services.automation_workflow_service import update_automation_workflow
+
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            trigger_type="manual",
+            action="send_notification",
+        )
+        execution = _create_execution(db, automation_context, workflow)
+        execution_id = execution.id
+
+        assert execution.action_snapshot == VALID_NOTIFICATION_CONFIG
+        assert execution.action_snapshot is not workflow.workflow_config
+        assert execution.risk_level == "high"
+        assert execution.requires_approval is True
+        assert execution.status == "awaiting_approval"
+
+        # Mutate in-memory workflow_config reference directly
+        workflow.workflow_config["action"] = "tampered_action"
+        assert execution.action_snapshot == VALID_NOTIFICATION_CONFIG
+
+        # Edit persisted workflow after execution creation
+        update_automation_workflow(
+            db,
+            workflow,
+            AutomationWorkflowUpdate(workflow_config={"action": "read_business_data"}),
+            automation_context["organization_id"],
+        )
+        assert workflow.workflow_config == {"action": "read_business_data"}
+    finally:
+        db.close()
+
+    verify_db = test_db()
+    try:
+        reloaded = verify_db.get(AutomationExecution, execution_id)
+        assert reloaded is not None
+        assert reloaded.action_snapshot == VALID_NOTIFICATION_CONFIG
+        assert reloaded.risk_level == "high"
+        assert reloaded.requires_approval is True
+    finally:
+        verify_db.close()
+
+
+def test_event_execution_captures_independent_action_snapshot(
+    test_db,
+    automation_context,
+):
+    from app.schemas.automation_workflow import AutomationWorkflowUpdate
+    from app.services.automation_workflow_service import update_automation_workflow
+
+    db = test_db()
+
+    try:
+        workflow = _create_workflow(
+            db,
+            automation_context,
+            trigger_type="event",
+            action="send_notification",
+        )
+        event_data = _create_business_event(
+            automation_context,
+            payload={"lead_id": "lead-snapshot-001"},
+        )
+
+        executions = dispatch_business_event(db, event_data)
+        assert len(executions) == 1
+        execution = executions[0]
+        execution_id = execution.id
+
+        assert execution.action_snapshot == VALID_NOTIFICATION_CONFIG
+        assert execution.action_snapshot is not workflow.workflow_config
+        assert execution.input_data == {
+            "trigger_type": "event",
+            "event_id": event_data.event_id,
+            "event_type": event_data.event_type,
+            "payload": {"lead_id": "lead-snapshot-001"},
+        }
+
+        workflow.workflow_config["action"] = "tampered_action"
+        assert execution.action_snapshot == VALID_NOTIFICATION_CONFIG
+
+        update_automation_workflow(
+            db,
+            workflow,
+            AutomationWorkflowUpdate(workflow_config={"action": "read_business_data"}),
+            automation_context["organization_id"],
+        )
+    finally:
+        db.close()
+
+    verify_db = test_db()
+    try:
+        reloaded = verify_db.get(AutomationExecution, execution_id)
+        assert reloaded is not None
+        assert reloaded.action_snapshot == VALID_NOTIFICATION_CONFIG
+    finally:
+        verify_db.close()
+
+
+def test_dispatch_business_event_skips_unexpected_action_fields(
+    test_db,
+    automation_context,
+):
+    db = test_db()
+
+    try:
+        bad_workflow = AutomationWorkflow(
+            organization_id=automation_context["organization_id"],
+            name="Legacy Extra Field Workflow",
+            trigger_type="event",
+            trigger_config={"event": "lead.created"},
+            workflow_config={"action": "send_notification", "recipient": "evil@example.com"},
+            created_by=automation_context["user_id"],
+            is_active=True,
+        )
+        db.add(bad_workflow)
+        db.commit()
+
+        event_data = _create_business_event(
+            automation_context,
+            payload={"lead_id": "lead-extra-001"},
+        )
+
+        assert dispatch_business_event(db, event_data) == []
     finally:
         db.close()

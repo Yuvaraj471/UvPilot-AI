@@ -1,3 +1,5 @@
+from app.schemas.automation_action import validate_action_configuration
+
 ACTION_POLICIES = {
     "send_notification": {
         "risk_level": "high",
@@ -13,15 +15,10 @@ ACTION_POLICIES = {
 def get_automation_action_policy(workflow_config: dict) -> dict:
     """Return the trusted server-side policy for a workflow action."""
 
-    if not isinstance(workflow_config, dict):
-        raise ValueError("Workflow configuration must be a dictionary.")
+    validated_config = validate_action_configuration(workflow_config)
+    action = validated_config["action"]
 
-    action = workflow_config.get("action")
-
-    if not isinstance(action, str) or not action.strip():
-        raise ValueError("A valid workflow action is required.")
-
-    policy = ACTION_POLICIES.get(action.strip())
+    policy = ACTION_POLICIES.get(action)
 
     if policy is None:
         raise ValueError(f"Unsupported automation action: {action}")

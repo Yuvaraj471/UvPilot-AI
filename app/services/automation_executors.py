@@ -1,0 +1,774 @@
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal, Protocol, runtime_checkable
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
+from sqlalchemy.orm import Session
+
+from app.models.organization import Organization
+from app.models.organization_membership import OrganizationMembership
+from app.models.user import User
+from app.schemas.automation_action import (
+    ACTION_CONFIG_SCHEMAS,
+    MAX_ACTION_NAME_LENGTH,
+    MAX_NOTIFICATION_MESSAGE_LENGTH,
+    MAX_NOTIFICATION_SUBJECT_LENGTH,
+    AutomationActionName,
+    validate_action_configuration,
+)
+from app.services.analytics_service import get_business_analytics
+
+MAX_ERROR_MESSAGE_LENGTH = 2000
+MAX_RESULT_MESSAGE_LENGTH = 2000
+MAX_ERROR_CODE_LENGTH = 100
+DEFAULT_ANALYTICS_WINDOW_DAYS = 30
+_ALLOWED_NOTIFICATION_CONFIG_KEYS = frozenset(
+    {"action", "recipient_type", "member_id", "subject", "message"}
+)
+_ALLOWED_RECIPIENT_TYPES = frozenset({"organization", "member"})
+
+
+def _validate_non_empty_text(value: str, field_name: str, max_length: int) -> str:
+    """Validate and normalize a bounded non-empty text field."""
+
+    if not isinstance(value, str):
+        raise TypeError(f"{field_name} must be a string.")
+
+    normalized = value.strip()
+
+    if not normalized:
+        raise ValueError(f"{field_name} cannot be empty.")
+
+    if len(normalized) > max_length:
+        raise ValueError(f"{field_name} cannot exceed {max_length} characters.")
+
+    return normalized
+
+
+class AutomationExecutionError(Exception):
+    """Base error for classified automation execution failures."""
+
+    retryable: bool = False
+
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        normalized_message = _validate_non_empty_text(
+            message,
+            "Error message",
+            MAX_ERROR_MESSAGE_LENGTH,
+        )
+        normalized_code = (
+            _validate_non_empty_text(code, "Error code", MAX_ERROR_CODE_LENGTH)
+            if code is not None
+            else None
+        )
+
+        self.message = normalized_message
+        self.code = normalized_code
+        super().__init__(normalized_message)
+
+
+class RetryableExecutionError(AutomationExecutionError):
+    """Transient failure explicitly classified as safe to retry."""
+
+    retryable: bool = True
+
+
+class PermanentExecutionError(AutomationExecutionError):
+    """Non-retryable failure that should stop execution immediately."""
+
+    retryable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionContext:
+    """Immutable, tenant-scoped metadata supplied to an action executor."""
+
+    execution_id: UUID
+    organization_id: UUID
+    workflow_id: UUID
+    requested_by: UUID | None = None
+    attempt_number: int = 1
+
+    def __post_init__(self) -> None:
+        for field_name in ("execution_id", "organization_id", "workflow_id"):
+            if not isinstance(getattr(self, field_name), UUID):
+                raise TypeError(f"{field_name} must be a UUID.")
+
+        if self.requested_by is not None and not isinstance(self.requested_by, UUID):
+            raise TypeError("requested_by must be a UUID or None.")
+
+        if isinstance(self.attempt_number, bool) or not isinstance(self.attempt_number, int):
+            raise TypeError("attempt_number must be an integer.")
+
+        if self.attempt_number < 1:
+            raise ValueError("attempt_number must be at least 1.")
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionResult:
+    """Structured result returned by a successful action executor.
+
+    Field reassignment is prevented by the frozen dataclass and input ``data``
+    is deep-copied on construction. The stored ``data`` dictionary intentionally
+    remains a plain JSON-compatible ``dict`` (and is therefore mutable in place)
+    for direct serialization and persistence.
+    """
+
+    message: str
+    data: dict[str, Any] = field(default_factory=dict)
+    success: bool = True
+
+    def __post_init__(self) -> None:
+        normalized_message = _validate_non_empty_text(
+            self.message,
+            "Result message",
+            MAX_RESULT_MESSAGE_LENGTH,
+        )
+        object.__setattr__(self, "message", normalized_message)
+
+        if not isinstance(self.success, bool):
+            raise TypeError("success must be a boolean.")
+
+        if not isinstance(self.data, dict):
+            raise TypeError("data must be a dictionary.")
+
+        if not all(isinstance(key, str) for key in self.data):
+            raise ValueError("Result data keys must be strings.")
+
+        object.__setattr__(self, "data", deepcopy(self.data))
+
+
+@runtime_checkable
+class ActionExecutor(Protocol):
+    """Synchronous contract implemented by automation action executors."""
+
+    action_name: str
+
+    def execute(
+        self,
+        context: ExecutionContext,
+        action_config: dict[str, Any],
+    ) -> ExecutionResult:
+        """Execute a validated automation action within the given context."""
+        ...
+
+
+def _validate_executor_invocation(
+    context: ExecutionContext,
+    action_config: dict[str, Any],
+    expected_action_name: AutomationActionName,
+) -> dict[str, Any]:
+    """Validate execution context, strict action schema, and action match."""
+
+    if not isinstance(context, ExecutionContext):
+        raise PermanentExecutionError(
+            "A valid execution context is required.",
+            code="invalid_execution_context",
+        )
+
+    try:
+        validated_config = validate_action_configuration(action_config)
+    except ValueError as exc:
+        raise PermanentExecutionError(
+            f"Invalid action configuration for action '{expected_action_name}'.",
+            code="invalid_action_config",
+        ) from exc
+
+    if validated_config["action"] != expected_action_name:
+        raise PermanentExecutionError(
+            f"Action configuration does not match executor '{expected_action_name}'.",
+            code="action_mismatch",
+        )
+
+    return validated_config
+
+
+class _UnimplementedActionExecutor:
+    """Shared safe placeholder for actions pending implementation."""
+
+    action_name: AutomationActionName
+
+    def execute(
+        self,
+        context: ExecutionContext,
+        action_config: dict[str, Any],
+    ) -> ExecutionResult:
+        _validate_executor_invocation(context, action_config, self.action_name)
+
+        raise PermanentExecutionError(
+            f"Action '{self.action_name}' is not implemented yet.",
+            code="not_implemented",
+        )
+
+
+class ReadBusinessDataExecutor:
+    """Concrete read-only executor backed by the organization analytics service."""
+
+    action_name: Literal["read_business_data"] = "read_business_data"
+
+    def __init__(
+        self,
+        session_factory: Callable[[], Session] | None = None,
+        *,
+        now_provider: Callable[[], datetime] | None = None,
+    ) -> None:
+        if session_factory is not None and not callable(session_factory):
+            raise TypeError("session_factory must be callable.")
+
+        if now_provider is not None and not callable(now_provider):
+            raise TypeError("now_provider must be callable.")
+
+        self._session_factory = session_factory
+        self._now_provider = now_provider or (lambda: datetime.now(UTC))
+
+    def execute(
+        self,
+        context: ExecutionContext,
+        action_config: dict[str, Any],
+    ) -> ExecutionResult:
+        _validate_executor_invocation(context, action_config, self.action_name)
+
+        if self._session_factory is None:
+            raise PermanentExecutionError(
+                "Database session factory is not configured for action 'read_business_data'.",
+                code="missing_dependency",
+            )
+
+        current_time = self._now_provider()
+        if not isinstance(current_time, datetime) or current_time.tzinfo is None:
+            raise PermanentExecutionError(
+                "Execution timestamp must be a timezone-aware datetime.",
+                code="invalid_timestamp",
+            )
+
+        end_date = current_time.astimezone(UTC).date()
+        start_date = end_date - timedelta(days=DEFAULT_ANALYTICS_WINDOW_DAYS - 1)
+
+        try:
+            db = self._session_factory()
+        except (OperationalError, SQLAlchemyTimeoutError, TimeoutError) as exc:
+            raise RetryableExecutionError(
+                "Temporary database failure while opening session for business analytics.",
+                code="transient_database_error",
+            ) from exc
+        except Exception as exc:
+            raise PermanentExecutionError(
+                "Failed to open database session for business analytics.",
+                code="analytics_session_failed",
+            ) from exc
+
+        try:
+            organization_is_active = db.scalar(
+                select(Organization.is_active).where(
+                    Organization.id == context.organization_id,
+                )
+            )
+
+            if organization_is_active is None:
+                raise PermanentExecutionError(
+                    "Organization was not found for this execution.",
+                    code="organization_not_found",
+                )
+
+            if not organization_is_active:
+                raise PermanentExecutionError(
+                    "Organization is inactive and cannot run business data reads.",
+                    code="organization_inactive",
+                )
+
+            analytics = get_business_analytics(
+                db=db,
+                organization_id=context.organization_id,
+                start_date=start_date,
+                end_date=end_date,
+            )
+            analytics_data = analytics.model_dump(mode="json")
+        except AutomationExecutionError:
+            db.rollback()
+            raise
+        except (OperationalError, SQLAlchemyTimeoutError, TimeoutError) as exc:
+            db.rollback()
+            raise RetryableExecutionError(
+                "Temporary database failure while retrieving business analytics.",
+                code="transient_database_error",
+            ) from exc
+        except ValueError as exc:
+            db.rollback()
+            raise PermanentExecutionError(
+                "Invalid business analytics request parameters.",
+                code="invalid_analytics_request",
+            ) from exc
+        except Exception as exc:
+            db.rollback()
+            raise PermanentExecutionError(
+                "Failed to retrieve business analytics.",
+                code="analytics_execution_failed",
+            ) from exc
+        finally:
+            db.close()
+
+        return ExecutionResult(
+            message=(
+                "Retrieved business analytics for "
+                f"{start_date.isoformat()} to {end_date.isoformat()} (UTC)."
+            ),
+            data={
+                "period": {
+                    "start_date": start_date.isoformat(),
+                    "end_date": end_date.isoformat(),
+                    "days": DEFAULT_ANALYTICS_WINDOW_DAYS,
+                    "timezone": "UTC",
+                },
+                "analytics": analytics_data,
+            },
+            success=True,
+        )
+
+
+class UnimplementedReadBusinessDataExecutor(_UnimplementedActionExecutor):
+    """Placeholder executor for the read_business_data action."""
+
+    action_name: Literal["read_business_data"] = "read_business_data"
+
+
+class UnimplementedSendNotificationExecutor(_UnimplementedActionExecutor):
+    """Placeholder executor for the send_notification action."""
+
+    action_name: Literal["send_notification"] = "send_notification"
+
+
+@dataclass(frozen=True, slots=True)
+class _ValidatedNotificationRequest:
+    """Validated notification parameters prior to org-scoped recipient lookup."""
+
+    recipient_type: Literal["organization", "member"]
+    member_id: UUID | None
+    subject: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedNotificationRecipient:
+    """Authorized recipient resolved solely from organization records."""
+
+    recipient_type: Literal["organization", "member"]
+    email: str
+    organization_name: str
+
+
+def _parse_notification_request(
+    action_config: dict[str, Any],
+) -> _ValidatedNotificationRequest:
+    """Strictly validate send_notification inputs without echoing raw values."""
+
+    if not isinstance(action_config, dict):
+        raise PermanentExecutionError(
+            "Invalid action configuration for action 'send_notification'.",
+            code="invalid_action_config",
+        )
+
+    if not all(isinstance(key, str) for key in action_config):
+        raise PermanentExecutionError(
+            "Invalid action configuration for action 'send_notification'.",
+            code="invalid_action_config",
+        )
+
+    raw_action = action_config.get("action")
+    if not isinstance(raw_action, str) or raw_action.strip() != "send_notification":
+        raise PermanentExecutionError(
+            "Action configuration does not match executor 'send_notification'.",
+            code="action_mismatch",
+        )
+
+    unexpected_keys = set(action_config) - _ALLOWED_NOTIFICATION_CONFIG_KEYS
+    if unexpected_keys:
+        raise PermanentExecutionError(
+            "Invalid action configuration for action 'send_notification'.",
+            code="invalid_action_config",
+        )
+
+    raw_recipient_type = action_config.get("recipient_type")
+    if not isinstance(raw_recipient_type, str):
+        raise PermanentExecutionError(
+            "A valid notification recipient type is required.",
+            code="invalid_recipient",
+        )
+
+    recipient_type = raw_recipient_type.strip()
+    if recipient_type not in _ALLOWED_RECIPIENT_TYPES:
+        raise PermanentExecutionError(
+            "A valid notification recipient type is required.",
+            code="invalid_recipient",
+        )
+
+    raw_member_id = action_config.get("member_id")
+    member_id: UUID | None = None
+    if recipient_type == "organization":
+        if "member_id" in action_config:
+            raise PermanentExecutionError(
+                "Organization recipient notifications cannot specify a member recipient.",
+                code="invalid_recipient",
+            )
+    else:
+        if isinstance(raw_member_id, UUID):
+            member_id = raw_member_id
+        elif isinstance(raw_member_id, str):
+            normalized_member_id = raw_member_id.strip()
+            try:
+                member_id = UUID(normalized_member_id)
+            except ValueError as exc:
+                raise PermanentExecutionError(
+                    "A valid organization member recipient is required.",
+                    code="invalid_recipient",
+                ) from exc
+        else:
+            raise PermanentExecutionError(
+                "A valid organization member recipient is required.",
+                code="invalid_recipient",
+            )
+
+    raw_subject = action_config.get("subject")
+    if not isinstance(raw_subject, str):
+        raise PermanentExecutionError(
+            "A valid notification subject is required.",
+            code="invalid_subject",
+        )
+
+    if any(ch in raw_subject for ch in ("\r", "\n", "\x00")):
+        raise PermanentExecutionError(
+            "Notification subject contains invalid control characters.",
+            code="invalid_subject",
+        )
+
+    subject = raw_subject.strip()
+    if not subject or len(subject) > MAX_NOTIFICATION_SUBJECT_LENGTH:
+        raise PermanentExecutionError(
+            f"Notification subject must be between 1 and {MAX_NOTIFICATION_SUBJECT_LENGTH} chars.",
+            code="invalid_subject",
+        )
+
+    raw_message = action_config.get("message")
+    if not isinstance(raw_message, str):
+        raise PermanentExecutionError(
+            "A valid notification message is required.",
+            code="invalid_message",
+        )
+
+    if "\x00" in raw_message:
+        raise PermanentExecutionError(
+            "Notification message contains invalid control characters.",
+            code="invalid_message",
+        )
+
+    message = raw_message.strip()
+    if not message or len(message) > MAX_NOTIFICATION_MESSAGE_LENGTH:
+        raise PermanentExecutionError(
+            f"Notification message must be between 1 and {MAX_NOTIFICATION_MESSAGE_LENGTH} chars.",
+            code="invalid_message",
+        )
+
+    return _ValidatedNotificationRequest(
+        recipient_type=recipient_type,  # type: ignore[arg-type]
+        member_id=member_id,
+        subject=subject,
+        message=message,
+    )
+
+
+def _validate_resolved_email(raw_email: object, *, missing_message: str) -> str:
+    """Validate an organization-sourced email address for safe header usage."""
+
+    if not isinstance(raw_email, str):
+        raise PermanentExecutionError(missing_message, code="recipient_not_found")
+
+    if any(ch in raw_email for ch in ("\r", "\n", "\x00")):
+        raise PermanentExecutionError(
+            "Resolved recipient email contains invalid control characters.",
+            code="invalid_recipient",
+        )
+
+    email = raw_email.strip()
+    if not email or "@" not in email:
+        raise PermanentExecutionError(missing_message, code="recipient_not_found")
+
+    return email
+
+
+class SendNotificationExecutor:
+    """Foundation executor enforcing org-scoped recipient rules without sending email."""
+
+    action_name: Literal["send_notification"] = "send_notification"
+
+    def __init__(
+        self,
+        session_factory: Callable[[], Session] | None = None,
+        *,
+        delivery_service: Callable[..., Any] | None = None,
+    ) -> None:
+        if session_factory is not None and not callable(session_factory):
+            raise TypeError("session_factory must be callable.")
+
+        if delivery_service is not None and not callable(delivery_service):
+            raise TypeError("delivery_service must be callable.")
+
+        self._session_factory = session_factory
+        self._delivery_service = delivery_service
+
+    def _resolve_recipient(
+        self,
+        db: Session,
+        organization_id: UUID,
+        request: _ValidatedNotificationRequest,
+    ) -> _ResolvedNotificationRecipient:
+        organization = db.execute(
+            select(
+                Organization.name,
+                Organization.email,
+                Organization.is_active,
+            ).where(Organization.id == organization_id)
+        ).first()
+
+        if organization is None:
+            raise PermanentExecutionError(
+                "Organization was not found for this execution.",
+                code="organization_not_found",
+            )
+
+        organization_name, organization_email, organization_is_active = organization
+        if not organization_is_active:
+            raise PermanentExecutionError(
+                "Organization is inactive and cannot send notifications.",
+                code="organization_inactive",
+            )
+
+        if request.recipient_type == "organization":
+            resolved_email = _validate_resolved_email(
+                organization_email,
+                missing_message="Organization email is not configured for notifications.",
+            )
+            return _ResolvedNotificationRecipient(
+                recipient_type="organization",
+                email=resolved_email,
+                organization_name=organization_name,
+            )
+
+        rows = db.execute(
+            select(
+                User.email,
+                User.is_active,
+                User.is_email_verified,
+                OrganizationMembership.is_active,
+            )
+            .join(User, User.id == OrganizationMembership.user_id)
+            .where(
+                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.id == request.member_id,
+            )
+        ).all()
+
+        if not rows:
+            raise PermanentExecutionError(
+                "Notification recipient was not found in this organization.",
+                code="recipient_not_found",
+            )
+
+        if len(rows) > 1:
+            raise PermanentExecutionError(
+                "Notification recipient resolution was ambiguous.",
+                code="recipient_ambiguous",
+            )
+
+        member_email, user_is_active, user_is_email_verified, membership_is_active = rows[0]
+        if not membership_is_active or not user_is_active:
+            raise PermanentExecutionError(
+                "Notification recipient is inactive.",
+                code="recipient_inactive",
+            )
+
+        if not user_is_email_verified:
+            raise PermanentExecutionError(
+                "Notification recipient email is not verified.",
+                code="recipient_unverified",
+            )
+
+        resolved_email = _validate_resolved_email(
+            member_email,
+            missing_message="Notification recipient email is not available.",
+        )
+        return _ResolvedNotificationRecipient(
+            recipient_type="member",
+            email=resolved_email,
+            organization_name=organization_name,
+        )
+
+    def execute(
+        self,
+        context: ExecutionContext,
+        action_config: dict[str, Any],
+    ) -> ExecutionResult:
+        if not isinstance(context, ExecutionContext):
+            raise PermanentExecutionError(
+                "A valid execution context is required.",
+                code="invalid_execution_context",
+            )
+
+        request = _parse_notification_request(action_config)
+
+        if self._session_factory is None:
+            raise PermanentExecutionError(
+                "Database session factory is not configured for action 'send_notification'.",
+                code="missing_dependency",
+            )
+
+        try:
+            db = self._session_factory()
+        except (OperationalError, SQLAlchemyTimeoutError, TimeoutError) as exc:
+            raise RetryableExecutionError(
+                "Temporary database failure while opening session for notification.",
+                code="transient_database_error",
+            ) from exc
+        except Exception as exc:
+            raise PermanentExecutionError(
+                "Failed to open database session for notification.",
+                code="notification_session_failed",
+            ) from exc
+
+        try:
+            resolved = self._resolve_recipient(
+                db=db,
+                organization_id=context.organization_id,
+                request=request,
+            )
+        except AutomationExecutionError:
+            db.rollback()
+            raise
+        except (OperationalError, SQLAlchemyTimeoutError, TimeoutError) as exc:
+            db.rollback()
+            raise RetryableExecutionError(
+                "Temporary database failure while resolving notification recipient.",
+                code="transient_database_error",
+            ) from exc
+        except Exception as exc:
+            db.rollback()
+            raise PermanentExecutionError(
+                "Failed to prepare notification execution.",
+                code="notification_execution_failed",
+            ) from exc
+        finally:
+            db.close()
+
+        if self._delivery_service is None:
+            raise PermanentExecutionError(
+                "Notification delivery is not configured.",
+                code="notification_delivery_not_configured",
+            )
+
+        try:
+            self._delivery_service(
+                to_email=resolved.email,
+                subject=request.subject,
+                message=request.message,
+                organization_name=resolved.organization_name,
+            )
+        except AutomationExecutionError:
+            raise
+        except Exception as exc:
+            raise PermanentExecutionError(
+                "Failed to deliver notification.",
+                code="notification_delivery_failed",
+            ) from exc
+
+        return ExecutionResult(
+            message=f"Notification sent to authorized {resolved.recipient_type} recipient.",
+            data={"recipient_type": resolved.recipient_type},
+            success=True,
+        )
+
+
+class ActionExecutorRegistry:
+    """Deterministic registry mapping action names to executor instances."""
+
+    def __init__(self) -> None:
+        self._executors: dict[str, ActionExecutor] = {}
+
+    def register(self, executor: ActionExecutor) -> None:
+        """Register an executor under its declared action name."""
+
+        if not isinstance(executor, ActionExecutor):
+            raise TypeError("Executor must implement the ActionExecutor contract.")
+
+        if not callable(getattr(executor, "execute", None)):
+            raise TypeError("Executor execute attribute must be callable.")
+
+        raw_name = executor.action_name
+        if not isinstance(raw_name, str):
+            raise TypeError("Executor action_name must be a string.")
+
+        action_name = raw_name.strip()
+        if not action_name or action_name != raw_name:
+            raise ValueError("Executor action_name must be a non-empty trimmed string.")
+
+        if len(action_name) > MAX_ACTION_NAME_LENGTH:
+            raise ValueError(f"Executor action_name cannot exceed {MAX_ACTION_NAME_LENGTH} chars.")
+
+        if action_name in self._executors:
+            raise ValueError(f"Executor already registered for action: {action_name}")
+
+        self._executors[action_name] = executor
+
+    def get(self, action_name: str) -> ActionExecutor:
+        """Retrieve a registered executor or raise a permanent execution error."""
+
+        if not isinstance(action_name, str):
+            raise PermanentExecutionError(
+                "A valid automation action name is required.",
+                code="invalid_action_name",
+            )
+
+        normalized_name = action_name.strip()
+        if not normalized_name or len(normalized_name) > MAX_ACTION_NAME_LENGTH:
+            raise PermanentExecutionError(
+                "A valid automation action name is required.",
+                code="invalid_action_name",
+            )
+
+        executor = self._executors.get(normalized_name)
+        if executor is None:
+            raise PermanentExecutionError(
+                f"Unsupported or unregistered automation action: {normalized_name}",
+                code="unsupported_action",
+            )
+
+        return executor
+
+    def list_actions(self) -> tuple[str, ...]:
+        """Return registered action names in deterministic sorted order."""
+
+        return tuple(sorted(self._executors))
+
+    def __contains__(self, action_name: object) -> bool:
+        return isinstance(action_name, str) and action_name.strip() in self._executors
+
+
+def build_default_executor_registry(
+    *,
+    session_factory: Callable[[], Session] | None = None,
+) -> ActionExecutorRegistry:
+    """Build a fresh registry with concrete and placeholder action executors."""
+
+    registry = ActionExecutorRegistry()
+    registry.register(ReadBusinessDataExecutor(session_factory=session_factory))
+    registry.register(SendNotificationExecutor(session_factory=session_factory))
+
+    expected_actions = tuple(sorted(ACTION_CONFIG_SCHEMAS))
+    if registry.list_actions() != expected_actions:
+        raise RuntimeError(
+            "Default executor registry does not match supported action configuration schemas."
+        )
+
+    return registry

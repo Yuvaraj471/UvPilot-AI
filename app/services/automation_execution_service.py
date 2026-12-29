@@ -1,3 +1,4 @@
+from copy import deepcopy
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -9,6 +10,7 @@ from app.models.automation_execution import AutomationExecution
 from app.models.automation_execution_log import AutomationExecutionLog
 from app.models.automation_workflow import AutomationWorkflow
 from app.models.organization_membership import OrganizationMembership
+from app.schemas.automation_action import validate_action_configuration
 from app.schemas.automation_execution import AutomationExecutionCreate
 from app.services.automation_policy_service import get_automation_action_policy
 
@@ -256,7 +258,8 @@ def create_automation_execution(
         if execution_data.trigger_event_id and workflow.trigger_type != "event":
             raise ValueError("Trigger event IDs are only allowed for event-triggered workflows.")
 
-        policy = get_automation_action_policy(workflow.workflow_config)
+        action_config = validate_action_configuration(workflow.workflow_config)
+        policy = get_automation_action_policy(action_config)
 
         requires_approval = policy["requires_approval"]
 
@@ -266,6 +269,7 @@ def create_automation_execution(
             requested_by=user_id,
             trigger_event_id=execution_data.trigger_event_id,
             input_data=execution_data.input_data,
+            action_snapshot=deepcopy(action_config),
             risk_level=policy["risk_level"],
             requires_approval=requires_approval,
             status="awaiting_approval" if requires_approval else "pending",

@@ -1,16 +1,22 @@
+import logging
+from copy import deepcopy
 from datetime import UTC, datetime
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.automation_execution import AutomationExecution
 from app.models.automation_workflow import AutomationWorkflow
+from app.schemas.automation_action import validate_action_configuration
 from app.schemas.automation_trigger import ScheduledTriggerConfig
 from app.services.automation_policy_service import (
     get_automation_action_policy,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def get_due_scheduled_workflows(
@@ -34,9 +40,17 @@ def get_due_scheduled_workflows(
     due_workflows = []
 
     for workflow in workflows:
-        config = ScheduledTriggerConfig.model_validate(workflow.trigger_config)
-
-        local_time = current_time.astimezone(ZoneInfo(config.timezone))
+        try:
+            config = ScheduledTriggerConfig.model_validate(workflow.trigger_config)
+            local_time = current_time.astimezone(ZoneInfo(config.timezone))
+        except (ValidationError, ZoneInfoNotFoundError, ValueError) as exc:
+            logger.warning(
+                "Skipping scheduled workflow %s (org %s) with invalid trigger config: %s",
+                workflow.id,
+                workflow.organization_id,
+                exc,
+            )
+            continue
 
         is_due = False
 
@@ -69,59 +83,84 @@ def dispatch_due_scheduled_workflows(
     db: Session,
     now: datetime | None = None,
 ) -> list[AutomationExecution]:
-    """Create pending executions for due scheduled workflows."""
+    """Create and persist executions for due scheduled workflows."""
 
     due_workflows = get_due_scheduled_workflows(db, now)
     created_executions = []
 
     for workflow, trigger_event_id in due_workflows:
-        existing_execution = db.scalar(
-            select(AutomationExecution).where(
-                AutomationExecution.organization_id == workflow.organization_id,
-                AutomationExecution.workflow_id == workflow.id,
-                AutomationExecution.trigger_event_id == trigger_event_id,
-            )
-        )
-
-        if existing_execution is not None:
-            continue
+        workflow_id = workflow.id
+        organization_id = workflow.organization_id
 
         try:
-            policy = get_automation_action_policy(workflow.workflow_config)
-        except ValueError:
-            continue
-
-        execution = AutomationExecution(
-            organization_id=workflow.organization_id,
-            workflow_id=workflow.id,
-            status=("awaiting_approval" if policy["requires_approval"] else "pending"),
-            requires_approval=policy["requires_approval"],
-            risk_level=policy["risk_level"],
-            trigger_event_id=trigger_event_id,
-            input_data={
-                "trigger_type": "scheduled",
-                "schedule": workflow.trigger_config,
-            },
-        )
-
-        db.add(execution)
-
-        try:
-            db.flush()
-        except IntegrityError:
-            db.rollback()
-            duplicate = db.scalar(
-                select(AutomationExecution).where(
-                    AutomationExecution.organization_id == workflow.organization_id,
-                    AutomationExecution.workflow_id == workflow.id,
+            existing_execution = db.scalar(
+                select(AutomationExecution.id).where(
+                    AutomationExecution.organization_id == organization_id,
+                    AutomationExecution.workflow_id == workflow_id,
                     AutomationExecution.trigger_event_id == trigger_event_id,
                 )
             )
-            if duplicate is not None:
-                continue
-            raise
 
-        db.refresh(execution)
-        created_executions.append(execution)
+            if existing_execution is not None:
+                continue
+
+            try:
+                action_config = validate_action_configuration(workflow.workflow_config)
+                policy = get_automation_action_policy(action_config)
+            except ValueError as exc:
+                logger.warning(
+                    "Skipping scheduled workflow %s (org %s) with invalid action policy: %s",
+                    workflow_id,
+                    organization_id,
+                    exc,
+                )
+                continue
+
+            execution = AutomationExecution(
+                organization_id=organization_id,
+                workflow_id=workflow_id,
+                status=("awaiting_approval" if policy["requires_approval"] else "pending"),
+                requires_approval=policy["requires_approval"],
+                risk_level=policy["risk_level"],
+                trigger_event_id=trigger_event_id,
+                action_snapshot=deepcopy(action_config),
+                input_data={
+                    "trigger_type": "scheduled",
+                    "schedule": workflow.trigger_config,
+                },
+            )
+
+            try:
+                with db.begin_nested():
+                    db.add(execution)
+                    db.flush()
+            except IntegrityError:
+                duplicate = db.scalar(
+                    select(AutomationExecution.id).where(
+                        AutomationExecution.organization_id == organization_id,
+                        AutomationExecution.workflow_id == workflow_id,
+                        AutomationExecution.trigger_event_id == trigger_event_id,
+                    )
+                )
+                if duplicate is not None:
+                    continue
+                logger.exception(
+                    "Integrity error dispatching scheduled workflow %s (org %s).",
+                    workflow_id,
+                    organization_id,
+                )
+                continue
+
+            db.commit()
+            db.refresh(execution)
+            created_executions.append(execution)
+        except Exception:
+            db.rollback()
+            logger.exception(
+                "Failed to dispatch scheduled workflow %s (org %s).",
+                workflow_id,
+                organization_id,
+            )
+            continue
 
     return created_executions

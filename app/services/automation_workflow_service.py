@@ -5,11 +5,13 @@ from sqlalchemy.orm import Session
 
 from app.models.automation_workflow import AutomationWorkflow
 from app.models.organization_membership import OrganizationMembership
+from app.schemas.automation_action import validate_action_configuration
 from app.schemas.automation_trigger import validate_trigger_configuration
 from app.schemas.automation_workflow import (
     AutomationWorkflowCreate,
     AutomationWorkflowUpdate,
 )
+from app.services.automation_policy_service import get_automation_action_policy
 
 
 def _validate_active_member(
@@ -44,6 +46,10 @@ def create_automation_workflow(
         workflow_values["trigger_type"],
         workflow_values["trigger_config"],
     )
+    workflow_values["workflow_config"] = validate_action_configuration(
+        workflow_values["workflow_config"]
+    )
+    get_automation_action_policy(workflow_values["workflow_config"])
 
     workflow = AutomationWorkflow(
         **workflow_values,
@@ -142,6 +148,11 @@ def update_automation_workflow(
         final_trigger_type,
         final_trigger_config,
     )
+    final_workflow_config = changes.get("workflow_config", workflow.workflow_config)
+    validated_workflow_config = validate_action_configuration(final_workflow_config)
+    if "workflow_config" in changes:
+        changes["workflow_config"] = validated_workflow_config
+    get_automation_action_policy(validated_workflow_config)
 
     for field, value in changes.items():
         setattr(workflow, field, value)
