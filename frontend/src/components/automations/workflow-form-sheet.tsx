@@ -26,15 +26,30 @@ import {
 } from "@/lib/automation-helpers";
 import {
   AUTOMATION_TRIGGER_TYPES,
+  NOTIFICATION_RECIPIENT_TYPES,
   type AutomationActionName,
   type AutomationTriggerType,
   type AutomationWorkflowCreate,
   type AutomationWorkflowResponse,
   type AutomationWorkflowUpdate,
   type BusinessEventType,
+  type NotificationRecipientType,
   type ScheduledFrequency,
+  type SendNotificationActionConfig,
   type Weekday,
 } from "@/types/automations";
+import type { TeamMemberListResponse, TeamMemberResponse } from "@/types/api";
+import {
+  NOTIFICATION_MESSAGE_MAX,
+  NOTIFICATION_SUBJECT_MAX,
+  createEmptyNotificationDraft,
+  formatNotificationMemberOption,
+  getEligibleNotificationMembers,
+  parseNotificationConfigFromWorkflow,
+  switchNotificationRecipientType,
+  validateAndBuildNotificationConfig,
+  type NotificationDraft,
+} from "@/lib/notification-config";
 
 const UNSUPPORTED_ACTION_SENTINEL = "__unsupported__";
 
@@ -55,6 +70,10 @@ interface FieldErrors {
   time?: string;
   weekday?: string;
   action?: string;
+  recipientType?: string;
+  memberId?: string;
+  subject?: string;
+  message?: string;
 }
 
 function isKnownTimezone(tz: string): boolean {
@@ -89,6 +108,16 @@ export function WorkflowFormSheet({
   const [legacyActionName, setLegacyActionName] = React.useState<string | null>(
     null
   );
+  const [notificationDraft, setNotificationDraft] =
+    React.useState<NotificationDraft>(createEmptyNotificationDraft);
+  const [notificationConfigWarning, setNotificationConfigWarning] =
+    React.useState<string | null>(null);
+
+  const [members, setMembers] = React.useState<TeamMemberResponse[]>([]);
+  const [membersOrgId, setMembersOrgId] = React.useState<string | null>(null);
+  const [membersLoading, setMembersLoading] = React.useState(false);
+  const [membersError, setMembersError] = React.useState<string | null>(null);
+  const [membersReloadKey, setMembersReloadKey] = React.useState(0);
 
   const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({});
   const [formError, setFormError] = React.useState<string | null>(null);
@@ -100,6 +129,7 @@ export function WorkflowFormSheet({
   const orgIdRef = React.useRef(organizationId);
   const canManageRef = React.useRef(canManage);
   const mutationSeqRef = React.useRef(0);
+  const membersReqSeqRef = React.useRef(0);
 
   workflowRef.current = workflow;
   orgIdRef.current = organizationId;
@@ -108,8 +138,86 @@ export function WorkflowFormSheet({
   React.useEffect(() => {
     return () => {
       mutationSeqRef.current += 1;
+      membersReqSeqRef.current += 1;
     };
   }, []);
+
+  React.useEffect(() => {
+    if (!open) {
+      membersReqSeqRef.current += 1;
+      setMembersLoading(false);
+      return;
+    }
+
+    // Clear stale member data immediately whenever organization changes.
+    if (membersOrgId !== null && membersOrgId !== organizationId) {
+      setMembers([]);
+      setMembersOrgId(null);
+      setMembersError(null);
+    }
+  }, [open, organizationId, membersOrgId]);
+
+  const shouldLoadMembers =
+    open &&
+    action === "send_notification" &&
+    notificationDraft.recipientType === "member";
+
+  React.useEffect(() => {
+    if (!shouldLoadMembers) return;
+    if (!organizationId) return;
+
+    const controller = new AbortController();
+    const reqOrgId = organizationId;
+    const reqSeq = ++membersReqSeqRef.current;
+
+    setMembersLoading(true);
+    setMembersError(null);
+
+    backendApi<TeamMemberListResponse>(`/organizations/${reqOrgId}/members`, {
+      organizationId: reqOrgId,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (
+          controller.signal.aborted ||
+          membersReqSeqRef.current !== reqSeq ||
+          orgIdRef.current !== reqOrgId
+        ) {
+          return;
+        }
+        setMembers(Array.isArray(res?.members) ? res.members : []);
+        setMembersOrgId(reqOrgId);
+      })
+      .catch((err) => {
+        if (
+          controller.signal.aborted ||
+          membersReqSeqRef.current !== reqSeq ||
+          orgIdRef.current !== reqOrgId
+        ) {
+          return;
+        }
+        setMembers([]);
+        setMembersOrgId(reqOrgId);
+        setMembersError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not load organization members."
+        );
+      })
+      .finally(() => {
+        if (
+          !controller.signal.aborted &&
+          membersReqSeqRef.current === reqSeq &&
+          orgIdRef.current === reqOrgId
+        ) {
+          setMembersLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [shouldLoadMembers, organizationId, membersReloadKey]);
 
   React.useEffect(() => {
     const key = open ? `${organizationId}:${workflow?.id ?? "new"}` : null;
@@ -146,6 +254,8 @@ export function WorkflowFormSheet({
       setWeekday("monday");
       setAction("read_business_data");
       setLegacyActionName(null);
+      setNotificationDraft(createEmptyNotificationDraft());
+      setNotificationConfigWarning(null);
       return;
     }
 
@@ -202,9 +312,21 @@ export function WorkflowFormSheet({
     if (rawAction && isSupportedAction(rawAction)) {
       setAction(rawAction);
       setLegacyActionName(null);
+      if (rawAction === "send_notification") {
+        const parsed = parseNotificationConfigFromWorkflow(
+          current.workflow_config
+        );
+        setNotificationDraft(parsed.draft);
+        setNotificationConfigWarning(parsed.warning);
+      } else {
+        setNotificationDraft(createEmptyNotificationDraft());
+        setNotificationConfigWarning(null);
+      }
     } else {
       setAction(UNSUPPORTED_ACTION_SENTINEL);
       setLegacyActionName(rawAction ?? "unconfigured");
+      setNotificationDraft(createEmptyNotificationDraft());
+      setNotificationConfigWarning(null);
     }
   }, [open, organizationId, workflow?.id]);
 
@@ -227,6 +349,23 @@ export function WorkflowFormSheet({
   const selectedPolicy = isSupportedAction(action)
     ? SUPPORTED_AUTOMATION_ACTIONS[action as AutomationActionName]
     : null;
+
+  const eligibleMembers = React.useMemo(
+    () =>
+      membersOrgId === organizationId
+        ? getEligibleNotificationMembers(members)
+        : [],
+    [members, membersOrgId, organizationId]
+  );
+
+  const selectedMemberUnavailable =
+    action === "send_notification" &&
+    notificationDraft.recipientType === "member" &&
+    Boolean(notificationDraft.memberId) &&
+    !membersLoading &&
+    !membersError &&
+    membersOrgId === organizationId &&
+    !eligibleMembers.some((member) => member.id === notificationDraft.memberId);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -279,8 +418,28 @@ export function WorkflowFormSheet({
       }
     }
 
+    let notificationConfig: SendNotificationActionConfig | null = null;
     if (!isSupportedAction(action)) {
       nextErrors.action = "Choose a supported workflow action.";
+    } else if (action === "send_notification") {
+      const notificationResult =
+        validateAndBuildNotificationConfig(notificationDraft);
+      if (!notificationResult.ok) {
+        if (notificationResult.errors.recipientType) {
+          nextErrors.recipientType = notificationResult.errors.recipientType;
+        }
+        if (notificationResult.errors.memberId) {
+          nextErrors.memberId = notificationResult.errors.memberId;
+        }
+        if (notificationResult.errors.subject) {
+          nextErrors.subject = notificationResult.errors.subject;
+        }
+        if (notificationResult.errors.message) {
+          nextErrors.message = notificationResult.errors.message;
+        }
+      } else {
+        notificationConfig = notificationResult.config;
+      }
     }
 
     setFieldErrors(nextErrors);
@@ -289,13 +448,25 @@ export function WorkflowFormSheet({
     if (Object.keys(nextErrors).length > 0) return;
 
     const existingConfig =
-      workflow && workflow.workflow_config && typeof workflow.workflow_config === "object"
+      workflow &&
+      workflow.workflow_config &&
+      typeof workflow.workflow_config === "object"
         ? workflow.workflow_config
         : {};
-    const workflowConfig: Record<string, unknown> = {
-      ...existingConfig,
-      action,
-    };
+    let workflowConfig: Record<string, unknown>;
+    if (action === "send_notification" && notificationConfig) {
+      workflowConfig = notificationConfig as unknown as Record<string, unknown>;
+    } else if (
+      isEdit &&
+      getActionNameFromConfig(workflow?.workflow_config) === action
+    ) {
+      workflowConfig = {
+        ...existingConfig,
+        action,
+      };
+    } else {
+      workflowConfig = { action };
+    }
 
     const normalizedDescription = description.trim() ? description.trim() : null;
     const reqOrgId = organizationId;
@@ -806,9 +977,18 @@ export function WorkflowFormSheet({
                 value={action}
                 disabled={submitting || !canManage}
                 onChange={(e) => {
-                  setAction(e.target.value);
-                  if (fieldErrors.action) {
-                    setFieldErrors((prev) => ({ ...prev, action: undefined }));
+                  const nextAction = e.target.value;
+                  setAction(nextAction);
+                  setFieldErrors((prev) => ({
+                    ...prev,
+                    action: undefined,
+                    recipientType: undefined,
+                    memberId: undefined,
+                    subject: undefined,
+                    message: undefined,
+                  }));
+                  if (nextAction !== "send_notification") {
+                    setNotificationConfigWarning(null);
                   }
                 }}
                 aria-invalid={Boolean(fieldErrors.action)}
@@ -861,6 +1041,326 @@ export function WorkflowFormSheet({
                 <p className="text-xs text-status-amber">
                   Select one of the two supported backend actions before saving.
                 </p>
+              )}
+
+              {action === "send_notification" && (
+                <div className="space-y-4 rounded-xl border border-ivory-200 bg-ivory-50/70 p-4">
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-semibold text-navy-900">
+                      Notification settings
+                    </h3>
+                    <p className="text-[11px] leading-relaxed text-ink-secondary">
+                      Choose an authorized recipient within this organization. External email addresses are not permitted.
+                    </p>
+                  </div>
+
+                  {notificationConfigWarning && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-2 rounded-lg border border-status-amber/30 bg-status-amber-soft p-2.5 text-[11px] leading-relaxed text-navy-900"
+                    >
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-amber" />
+                      <span className="[overflow-wrap:anywhere]">
+                        {notificationConfigWarning}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Recipient type */}
+                  <fieldset
+                    disabled={submitting || !canManage}
+                    aria-invalid={Boolean(fieldErrors.recipientType)}
+                    aria-describedby={
+                      fieldErrors.recipientType
+                        ? "notification-recipient-type-error"
+                        : undefined
+                    }
+                    className="space-y-2"
+                  >
+                    <legend className="text-xs font-medium text-navy-900">
+                      Recipient type <span className="text-status-crimson">*</span>
+                    </legend>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {NOTIFICATION_RECIPIENT_TYPES.map((type) => {
+                        const isSelected =
+                          notificationDraft.recipientType === type;
+                        const label =
+                          type === "organization"
+                            ? "Organization email"
+                            : "Organization member";
+                        const hint =
+                          type === "organization"
+                            ? "Registered business email"
+                            : "Active member in this org";
+                        return (
+                          <label
+                            key={type}
+                            className={
+                              isSelected
+                                ? "flex cursor-pointer items-start gap-2.5 rounded-lg border border-navy-900 bg-white px-3 py-2.5 text-xs focus-within:ring-2 focus-within:ring-navy-900/20"
+                                : "flex cursor-pointer items-start gap-2.5 rounded-lg border border-ivory-300 bg-white px-3 py-2.5 text-xs hover:border-navy-700/40 focus-within:ring-2 focus-within:ring-navy-900/20"
+                            }
+                          >
+                            <input
+                              type="radio"
+                              name="notification-recipient-type"
+                              value={type}
+                              checked={isSelected}
+                              onChange={() => {
+                                setNotificationDraft((prev) =>
+                                  switchNotificationRecipientType(
+                                    prev,
+                                    type as NotificationRecipientType
+                                  )
+                                );
+                                setFieldErrors((prev) => ({
+                                  ...prev,
+                                  recipientType: undefined,
+                                  memberId: undefined,
+                                }));
+                              }}
+                              className="mt-0.5 h-3.5 w-3.5 accent-navy-900"
+                            />
+                            <span className="min-w-0">
+                              <span className="block font-medium text-navy-900">
+                                {label}
+                              </span>
+                              <span className="block text-[11px] text-ink-muted">
+                                {hint}
+                              </span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {fieldErrors.recipientType && (
+                      <p
+                        id="notification-recipient-type-error"
+                        className="text-xs text-status-crimson"
+                      >
+                        {fieldErrors.recipientType}
+                      </p>
+                    )}
+                  </fieldset>
+
+                  {/* Member selector */}
+                  {notificationDraft.recipientType === "member" && (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="notification-member-id"
+                        className="block text-xs font-medium text-navy-900"
+                      >
+                        Organization member{" "}
+                        <span className="text-status-crimson">*</span>
+                      </label>
+
+                      {membersLoading ? (
+                        <div className="flex h-10 items-center gap-2 rounded-lg border border-ivory-300 bg-white px-3 text-xs text-ink-muted">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Loading active organization members...
+                        </div>
+                      ) : membersError ? (
+                        <div
+                          role="alert"
+                          className="flex flex-col gap-2 rounded-lg border border-status-crimson/25 bg-status-crimson-soft p-3 text-xs text-status-crimson sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <span className="[overflow-wrap:anywhere]">
+                            {membersError}
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setMembersReloadKey((k) => k + 1)}
+                            className="shrink-0 bg-white text-navy-900"
+                          >
+                            Retry
+                          </Button>
+                        </div>
+                      ) : eligibleMembers.length === 0 ? (
+                        <div className="rounded-lg border border-ivory-300 bg-white p-3 text-xs text-ink-secondary">
+                          No active organization members are available to select.
+                        </div>
+                      ) : (
+                        <select
+                          id="notification-member-id"
+                          value={
+                            eligibleMembers.some(
+                              (m) => m.id === notificationDraft.memberId
+                            )
+                              ? notificationDraft.memberId
+                              : ""
+                          }
+                          disabled={submitting || !canManage}
+                          onChange={(e) => {
+                            setNotificationDraft((prev) => ({
+                              ...prev,
+                              memberId: e.target.value,
+                            }));
+                            if (fieldErrors.memberId) {
+                              setFieldErrors((prev) => ({
+                                ...prev,
+                                memberId: undefined,
+                              }));
+                            }
+                          }}
+                          aria-invalid={Boolean(
+                            fieldErrors.memberId || selectedMemberUnavailable
+                          )}
+                          aria-describedby={
+                            fieldErrors.memberId
+                              ? "notification-member-error"
+                              : selectedMemberUnavailable
+                                ? "notification-member-unavailable"
+                                : "notification-member-hint"
+                          }
+                          className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 focus:border-navy-900 focus:outline-none disabled:opacity-60"
+                        >
+                          <option value="">Select an active member...</option>
+                          {eligibleMembers.map((member) => (
+                            <option key={member.id} value={member.id}>
+                              {formatNotificationMemberOption(member)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {selectedMemberUnavailable && (
+                        <p
+                          id="notification-member-unavailable"
+                          className="text-xs text-status-amber"
+                        >
+                          The previously selected member is no longer active or not found in this organization. Choose an active member before saving.
+                        </p>
+                      )}
+
+                      {fieldErrors.memberId && (
+                        <p
+                          id="notification-member-error"
+                          className="text-xs text-status-crimson"
+                        >
+                          {fieldErrors.memberId}
+                        </p>
+                      )}
+
+                      <p
+                        id="notification-member-hint"
+                        className="text-[11px] leading-relaxed text-ink-muted"
+                      >
+                        Only active members are listed. Verified-email eligibility is enforced by the backend when executing this workflow.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Subject */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="notification-subject"
+                        className="block text-xs font-medium text-navy-900"
+                      >
+                        Subject <span className="text-status-crimson">*</span>
+                      </label>
+                      <span className="text-[11px] tabular-nums text-ink-muted">
+                        {notificationDraft.subject.trim().length}/
+                        {NOTIFICATION_SUBJECT_MAX}
+                      </span>
+                    </div>
+                    <input
+                      id="notification-subject"
+                      type="text"
+                      maxLength={NOTIFICATION_SUBJECT_MAX}
+                      value={notificationDraft.subject}
+                      disabled={submitting || !canManage}
+                      onChange={(e) => {
+                        setNotificationDraft((prev) => ({
+                          ...prev,
+                          subject: e.target.value,
+                        }));
+                        if (fieldErrors.subject) {
+                          setFieldErrors((prev) => ({
+                            ...prev,
+                            subject: undefined,
+                          }));
+                        }
+                      }}
+                      placeholder="e.g. Weekly business summary ready"
+                      aria-invalid={Boolean(fieldErrors.subject)}
+                      aria-describedby={
+                        fieldErrors.subject
+                          ? "notification-subject-error"
+                          : undefined
+                      }
+                      className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 placeholder:text-ink-muted focus:border-navy-900 focus:outline-none disabled:opacity-60"
+                    />
+                    {fieldErrors.subject && (
+                      <p
+                        id="notification-subject-error"
+                        className="text-xs text-status-crimson"
+                      >
+                        {fieldErrors.subject}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Message */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="notification-message"
+                        className="block text-xs font-medium text-navy-900"
+                      >
+                        Message <span className="text-status-crimson">*</span>
+                      </label>
+                      <span className="text-[11px] tabular-nums text-ink-muted">
+                        {notificationDraft.message.trim().length}/
+                        {NOTIFICATION_MESSAGE_MAX}
+                      </span>
+                    </div>
+                    <textarea
+                      id="notification-message"
+                      rows={4}
+                      maxLength={NOTIFICATION_MESSAGE_MAX}
+                      value={notificationDraft.message}
+                      disabled={submitting || !canManage}
+                      onChange={(e) => {
+                        setNotificationDraft((prev) => ({
+                          ...prev,
+                          message: e.target.value,
+                        }));
+                        if (fieldErrors.message) {
+                          setFieldErrors((prev) => ({
+                            ...prev,
+                            message: undefined,
+                          }));
+                        }
+                      }}
+                      placeholder="Enter the plain-text notification body..."
+                      aria-invalid={Boolean(fieldErrors.message)}
+                      aria-describedby={
+                        fieldErrors.message
+                          ? "notification-message-error"
+                          : undefined
+                      }
+                      className="w-full rounded-lg border border-ivory-300 bg-white px-3 py-2 text-sm text-navy-900 placeholder:text-ink-muted focus:border-navy-900 focus:outline-none disabled:opacity-60"
+                    />
+                    {fieldErrors.message && (
+                      <p
+                        id="notification-message-error"
+                        className="text-xs text-status-crimson"
+                      >
+                        {fieldErrors.message}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-start gap-2 rounded-lg border border-ivory-300 bg-white p-2.5 text-[11px] leading-relaxed text-ink-secondary">
+                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-navy-700" />
+                    <span>
+                      Saving this workflow stores and validates the notification configuration. Live email delivery is not configured in the backend yet and will not send emails immediately.
+                    </span>
+                  </div>
+                </div>
               )}
             </div>
           </div>

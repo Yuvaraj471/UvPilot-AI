@@ -39,7 +39,8 @@ export const SUPPORTED_AUTOMATION_ACTIONS: Record<
   send_notification: {
     value: "send_notification",
     label: "Send notification",
-    description: "High-risk outbound action. Requires approval from another owner, admin, or manager.",
+    description:
+      "High-risk outbound action requiring approval from another owner, admin, or manager. Live email delivery is not enabled yet.",
     riskLevel: "high",
     requiresApproval: true,
   },

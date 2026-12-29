@@ -49,6 +49,32 @@ export const AUTOMATION_ACTIONS = [
 ] as const;
 export type AutomationActionName = (typeof AUTOMATION_ACTIONS)[number];
 
+export const NOTIFICATION_RECIPIENT_TYPES = [
+  "organization",
+  "member",
+] as const;
+export type NotificationRecipientType =
+  (typeof NOTIFICATION_RECIPIENT_TYPES)[number];
+
+export interface OrganizationNotificationActionConfig {
+  action: "send_notification";
+  recipient_type: "organization";
+  subject: string;
+  message: string;
+}
+
+export interface MemberNotificationActionConfig {
+  action: "send_notification";
+  recipient_type: "member";
+  member_id: string;
+  subject: string;
+  message: string;
+}
+
+export type SendNotificationActionConfig =
+  | OrganizationNotificationActionConfig
+  | MemberNotificationActionConfig;
+
 export const AUTOMATION_EXECUTION_STATUSES = [
   "awaiting_approval",
   "pending",
