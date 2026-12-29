@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, func
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -11,6 +11,13 @@ class AutomationExecutionLog(Base):
     """Record individual steps and diagnostic details of an execution."""
 
     __tablename__ = "automation_execution_logs"
+
+    __table_args__ = (
+        CheckConstraint(
+            "log_level IN ('debug', 'info', 'warning', 'error', 'critical')",
+            name="ck_automation_execution_log_level",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(
         primary_key=True,
