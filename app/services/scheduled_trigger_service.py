@@ -45,10 +45,11 @@ def get_due_scheduled_workflows(
             local_time = current_time.astimezone(ZoneInfo(config.timezone))
         except (ValidationError, ZoneInfoNotFoundError, ValueError) as exc:
             logger.warning(
-                "Skipping scheduled workflow %s (org %s) with invalid trigger config: %s",
+                "Skipping scheduled workflow %s (org %s) with invalid trigger config "
+                "(error_type=%s).",
                 workflow.id,
                 workflow.organization_id,
-                exc,
+                type(exc).__name__,
             )
             continue
 
@@ -109,10 +110,11 @@ def dispatch_due_scheduled_workflows(
                 policy = get_automation_action_policy(action_config)
             except ValueError as exc:
                 logger.warning(
-                    "Skipping scheduled workflow %s (org %s) with invalid action policy: %s",
+                    "Skipping scheduled workflow %s (org %s) with invalid action policy "
+                    "(error_type=%s).",
                     workflow_id,
                     organization_id,
-                    exc,
+                    type(exc).__name__,
                 )
                 continue
 
@@ -134,7 +136,7 @@ def dispatch_due_scheduled_workflows(
                 with db.begin_nested():
                     db.add(execution)
                     db.flush()
-            except IntegrityError:
+            except IntegrityError as exc:
                 duplicate = db.scalar(
                     select(AutomationExecution.id).where(
                         AutomationExecution.organization_id == organization_id,
@@ -144,22 +146,24 @@ def dispatch_due_scheduled_workflows(
                 )
                 if duplicate is not None:
                     continue
-                logger.exception(
-                    "Integrity error dispatching scheduled workflow %s (org %s).",
+                logger.error(
+                    "Integrity error dispatching scheduled workflow %s (org %s, error_type=%s).",
                     workflow_id,
                     organization_id,
+                    type(exc).__name__,
                 )
                 continue
 
             db.commit()
             db.refresh(execution)
             created_executions.append(execution)
-        except Exception:
+        except Exception as exc:
             db.rollback()
-            logger.exception(
-                "Failed to dispatch scheduled workflow %s (org %s).",
+            logger.error(
+                "Failed to dispatch scheduled workflow %s (org %s, error_type=%s).",
                 workflow_id,
                 organization_id,
+                type(exc).__name__,
             )
             continue
 

@@ -14,15 +14,25 @@ from app.models.automation_execution import AutomationExecution
 from app.models.automation_execution_log import AutomationExecutionLog
 from app.models.automation_workflow import AutomationWorkflow
 from app.models.organization import Organization
+from app.models.organization_membership import OrganizationMembership
 from app.models.user import User
+from app.services.automation_execution_service import (
+    approve_automation_execution,
+    cancel_automation_execution,
+    retry_automation_execution,
+)
+from app.services.automation_executors import ExecutionResult
 from app.services.automation_runner_service import (
+    ClaimedExecution,
+    _release_claimed_execution,
     claim_pending_executions,
     generate_worker_id,
+    persist_execution_outcome,
     recover_stale_executions,
 )
 
 EXPECTED_TEST_DB = "uvpilot_test_db"
-EXPECTED_ALEMBIC_HEAD = "7c3e9a1b4f20"
+EXPECTED_ALEMBIC_HEAD = "8d4f2a9c1e30"
 VALID_READ_CONFIG = {"action": "read_business_data"}
 
 
@@ -600,3 +610,365 @@ def test_postgres_fresh_running_execution_is_not_recovered(pg_engine, pg_seed):
         assert logs == []
 
     print(f"RECOVERY_FRESH: db={EXPECTED_TEST_DB} recovered={recovered} status=running")
+
+
+def test_postgres_bounded_stale_recovery_over_20_rows(pg_engine, pg_seed):
+    now = datetime.now(UTC)
+    specs = [
+        {
+            "attempt_count": 1,
+            "max_attempts": 3,
+            "locked_at": now - timedelta(seconds=200 + idx),
+            "locked_by": f"dead-bounded-{idx}",
+        }
+        for idx in range(25)
+    ]
+    # Fresh running row must never be recovered.
+    fresh_spec = {
+        "attempt_count": 1,
+        "max_attempts": 3,
+        "locked_at": now - timedelta(seconds=20),
+        "locked_by": "live-bounded-worker",
+    }
+    seeded_ids = _create_running_executions(pg_engine, pg_seed, [*specs, fresh_spec])
+    stale_ids = seeded_ids[:25]
+    fresh_id = seeded_ids[25]
+
+    with Session(pg_engine) as s1:
+        first_recovered = recover_stale_executions(
+            s1,
+            now=now,
+            batch_size=20,
+            lease_timeout_seconds=180,
+        )
+    assert first_recovered == 20
+
+    with Session(pg_engine) as s2:
+        second_recovered = recover_stale_executions(
+            s2,
+            now=now,
+            batch_size=20,
+            lease_timeout_seconds=180,
+        )
+    assert second_recovered == 5
+
+    with Session(pg_engine) as verify:
+        stale_rows = list(
+            verify.scalars(
+                select(AutomationExecution).where(AutomationExecution.id.in_(stale_ids))
+            ).all()
+        )
+        assert all(r.status == "pending" and r.locked_at is None for r in stale_rows)
+        fresh_row = verify.get(AutomationExecution, fresh_id)
+        assert fresh_row is not None
+        assert fresh_row.status == "running"
+        assert fresh_row.locked_by == "live-bounded-worker"
+
+
+def test_postgres_concurrent_cancel_vs_claim_and_retry_race(pg_engine, pg_seed):
+    # Ensure owner membership exists for RBAC inside cancel/retry/approve services.
+    with Session(pg_engine) as session:
+        session.add(
+            OrganizationMembership(
+                organization_id=pg_seed["org_id"],
+                user_id=pg_seed["user_id"],
+                role="owner",
+                is_active=True,
+            )
+        )
+        second_user = User(
+            email=f"pg-approver-{uuid4().hex}@example.com",
+            is_active=True,
+            is_email_verified=True,
+        )
+        session.add(second_user)
+        session.flush()
+        session.add(
+            OrganizationMembership(
+                organization_id=pg_seed["org_id"],
+                user_id=second_user.id,
+                role="manager",
+                is_active=True,
+            )
+        )
+        failed_exec = AutomationExecution(
+            organization_id=pg_seed["org_id"],
+            workflow_id=pg_seed["workflow_id"],
+            requested_by=pg_seed["user_id"],
+            status="failed",
+            risk_level="low",
+            requires_approval=False,
+            action_snapshot=VALID_READ_CONFIG.copy(),
+            attempt_count=3,
+            max_attempts=3,
+            error_message="exhausted",
+        )
+        awaiting_exec = AutomationExecution(
+            organization_id=pg_seed["org_id"],
+            workflow_id=pg_seed["workflow_id"],
+            requested_by=pg_seed["user_id"],
+            status="awaiting_approval",
+            risk_level="high",
+            requires_approval=True,
+            action_snapshot={
+                "action": "send_notification",
+                "recipient_type": "organization",
+                "subject": "Race",
+                "message": "Check",
+            },
+            attempt_count=0,
+            max_attempts=3,
+        )
+        session.add_all([failed_exec, awaiting_exec])
+        session.commit()
+        approver_id = second_user.id
+        failed_id = failed_exec.id
+        awaiting_id = awaiting_exec.id
+
+    [pending_id] = _create_pending_executions(pg_engine, pg_seed, count=1)
+    now = datetime.now(UTC)
+
+    try:
+        # 1. Cancel vs claim race on pending execution.
+        b1 = threading.Barrier(2)
+
+        def do_claim():
+            conn = pg_engine.connect()
+            s = Session(bind=conn)
+            try:
+                b1.wait(timeout=10)
+                return claim_pending_executions(s, worker_id=generate_worker_id(), now=now)
+            finally:
+                s.close()
+                conn.close()
+
+        def do_cancel():
+            conn = pg_engine.connect()
+            s = Session(bind=conn)
+            try:
+                b1.wait(timeout=10)
+                try:
+                    cancel_automation_execution(
+                        s, pg_seed["org_id"], pending_id, pg_seed["user_id"], "race cancel"
+                    )
+                    return "cancelled"
+                except ValueError:
+                    return "lost_race"
+            finally:
+                s.close()
+                conn.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_claim = pool.submit(do_claim)
+            f_cancel = pool.submit(do_cancel)
+            claimed_res = f_claim.result(timeout=30)
+            cancel_res = f_cancel.result(timeout=30)
+
+        with Session(pg_engine) as verify:
+            p_row = verify.get(AutomationExecution, pending_id)
+            assert p_row is not None
+            if cancel_res == "cancelled":
+                assert claimed_res == []
+                assert p_row.status == "cancelled"
+                assert p_row.attempt_count == 0
+            else:
+                assert len(claimed_res) == 1
+                assert p_row.status == "running"
+                assert p_row.attempt_count == 1
+
+        # 2. Concurrent double retry on failed execution.
+        b2 = threading.Barrier(2)
+
+        def do_retry():
+            conn = pg_engine.connect()
+            s = Session(bind=conn)
+            try:
+                b2.wait(timeout=10)
+                try:
+                    retry_automation_execution(
+                        s, pg_seed["org_id"], failed_id, pg_seed["user_id"], "double retry"
+                    )
+                    return "retried"
+                except ValueError:
+                    return "lost_race"
+            finally:
+                s.close()
+                conn.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            retry_futures = [pool.submit(do_retry) for _ in range(2)]
+            retry_outcomes = sorted(f.result(timeout=30) for f in retry_futures)
+        assert retry_outcomes == ["lost_race", "retried"]
+
+        with Session(pg_engine) as verify:
+            f_row = verify.get(AutomationExecution, failed_id)
+            assert f_row is not None
+            assert f_row.status == "pending"
+            assert f_row.attempt_count == 0
+
+        # 3. Concurrent approve vs cancel on awaiting_approval execution.
+        b3 = threading.Barrier(2)
+
+        def do_approve():
+            conn = pg_engine.connect()
+            s = Session(bind=conn)
+            try:
+                b3.wait(timeout=10)
+                try:
+                    approve_automation_execution(s, pg_seed["org_id"], awaiting_id, approver_id)
+                    return "approved"
+                except ValueError:
+                    return "lost_race"
+            finally:
+                s.close()
+                conn.close()
+
+        def do_cancel_awaiting():
+            conn = pg_engine.connect()
+            s = Session(bind=conn)
+            try:
+                b3.wait(timeout=10)
+                try:
+                    cancel_automation_execution(
+                        s, pg_seed["org_id"], awaiting_id, pg_seed["user_id"], "cancel race"
+                    )
+                    return "cancelled"
+                except ValueError:
+                    return "lost_race"
+            finally:
+                s.close()
+                conn.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_app = pool.submit(do_approve)
+            f_can = pool.submit(do_cancel_awaiting)
+            app_res = f_app.result(timeout=30)
+            can_res = f_can.result(timeout=30)
+        assert sorted([app_res, can_res]) in (["approved", "lost_race"], ["cancelled", "lost_race"])
+
+        with Session(pg_engine) as verify:
+            a_row = verify.get(AutomationExecution, awaiting_id)
+            assert a_row is not None
+            if app_res == "approved":
+                assert a_row.status == "pending"
+                assert a_row.approved_by == approver_id
+            else:
+                assert a_row.status == "cancelled"
+                assert a_row.approved_by is None
+    finally:
+        with Session(pg_engine) as cleanup:
+            cleanup.execute(delete(User).where(User.id == approver_id))
+            cleanup.commit()
+
+
+def test_postgres_shutdown_release_respects_worker_ownership(pg_engine, pg_seed):
+    now = datetime.now(UTC)
+    [id_a, id_b] = _create_running_executions(
+        pg_engine,
+        pg_seed,
+        [
+            {"attempt_count": 1, "max_attempts": 3, "locked_at": now, "locked_by": "worker-a"},
+            {"attempt_count": 1, "max_attempts": 3, "locked_at": now, "locked_by": "worker-b"},
+        ],
+    )
+    claimed_a = ClaimedExecution(
+        id=id_a,
+        organization_id=pg_seed["org_id"],
+        workflow_id=pg_seed["workflow_id"],
+        requested_by=pg_seed["user_id"],
+        attempt_number=1,
+        max_attempts=3,
+        action_snapshot=VALID_READ_CONFIG.copy(),
+        risk_level="low",
+        requires_approval=False,
+        approved_by=None,
+        approved_at=None,
+    )
+    claimed_b_wrong = ClaimedExecution(
+        id=id_b,
+        organization_id=pg_seed["org_id"],
+        workflow_id=pg_seed["workflow_id"],
+        requested_by=pg_seed["user_id"],
+        attempt_number=1,
+        max_attempts=3,
+        action_snapshot=VALID_READ_CONFIG.copy(),
+        risk_level="low",
+        requires_approval=False,
+        approved_by=None,
+        approved_at=None,
+    )
+
+    with Session(pg_engine) as session:
+        assert _release_claimed_execution(session, claimed=claimed_a, worker_id="worker-a", now=now)
+        # Worker A cannot release Worker B's claim.
+        assert not _release_claimed_execution(
+            session, claimed=claimed_b_wrong, worker_id="worker-a", now=now
+        )
+
+    with Session(pg_engine) as verify:
+        row_a = verify.get(AutomationExecution, id_a)
+        row_b = verify.get(AutomationExecution, id_b)
+        assert row_a.status == "pending"
+        assert row_a.attempt_count == 0
+        assert row_a.locked_at is None
+        assert row_a.locked_by is None
+        assert row_b.status == "running"
+        assert row_b.attempt_count == 1
+        assert row_b.locked_by == "worker-b"
+
+
+def test_postgres_ownership_lost_prevents_overwrite_and_stale_logs(pg_engine, pg_seed):
+    [exec_id] = _create_pending_executions(pg_engine, pg_seed, count=1)
+    now = datetime.now(UTC)
+
+    with Session(pg_engine) as s1:
+        [claimed_a] = claim_pending_executions(s1, worker_id="old-worker", now=now)
+
+    # Simulate lease expiration recovery and reclaim by a new worker.
+    with Session(pg_engine) as s_rec:
+        assert (
+            recover_stale_executions(
+                s_rec, now=now + timedelta(seconds=200), lease_timeout_seconds=180
+            )
+            == 1
+        )
+    with Session(pg_engine) as s2:
+        [claimed_b] = claim_pending_executions(
+            s2, worker_id="new-worker", now=now + timedelta(seconds=260)
+        )
+
+    # Former owner tries to persist completion -> rejected cleanly as ownership_lost.
+    with Session(pg_engine) as s_old:
+        outcome_old = persist_execution_outcome(
+            s_old,
+            claimed=claimed_a,
+            worker_id="old-worker",
+            outcome=ExecutionResult(message="stale success", data={"source": "old"}),
+            now=now + timedelta(seconds=270),
+        )
+    assert outcome_old == "ownership_lost"
+
+    # Current owner persists success cleanly.
+    with Session(pg_engine) as s_new:
+        outcome_new = persist_execution_outcome(
+            s_new,
+            claimed=claimed_b,
+            worker_id="new-worker",
+            outcome=ExecutionResult(message="fresh success", data={"source": "new"}),
+            now=now + timedelta(seconds=275),
+        )
+    assert outcome_new == "completed"
+
+    with Session(pg_engine) as verify:
+        row = verify.get(AutomationExecution, exec_id)
+        assert row.status == "completed"
+        assert row.attempt_count == 2
+        assert row.output_data == {"source": "new"}
+        assert row.locked_by is None
+        logs = list(
+            verify.scalars(
+                select(AutomationExecutionLog).where(AutomationExecutionLog.execution_id == exec_id)
+            ).all()
+        )
+        assert all(log.message != "stale success" for log in logs)
+        assert any(log.message == "fresh success" for log in logs)

@@ -19,11 +19,11 @@ class ReadinessChecks(BaseModel):
 
     database: Literal["available", "unavailable"]
     scheduler: Literal["running", "stopped"]
-    automation_runner: Literal["unknown"]
+    automation_runner: Literal["starting", "healthy", "degraded", "stale", "stopped", "unknown"]
 
 
 class ReadinessResponse(BaseModel):
-    """Readiness response distinguishing DB availability and scheduler state."""
+    """Readiness response distinguishing DB, scheduler, and runner health."""
 
     status: Literal["ready", "degraded", "not_ready"]
     application: str
@@ -47,11 +47,7 @@ async def health_check():
     tags=["Health"],
 )
 def readiness_check(db: DatabaseSession, response: Response):
-    """Return read-only database and automation scheduler readiness state.
-
-    Runner liveness is reported explicitly as ``unknown`` because the current
-    architecture does not emit an independent runner heartbeat signal.
-    """
+    """Return read-only database, scheduler, and automation runner readiness state."""
 
     database_status: Literal["available", "unavailable"] = "available"
     try:
@@ -59,15 +55,21 @@ def readiness_check(db: DatabaseSession, response: Response):
     except Exception:
         database_status = "unavailable"
 
-    scheduler_status: Literal["running", "stopped"] = (
-        "running" if scheduler_module.scheduler.running else "stopped"
+    scheduler_running = bool(scheduler_module.scheduler.running)
+    scheduler_status: Literal["running", "stopped"] = "running" if scheduler_running else "stopped"
+    runner_status = scheduler_module.runner_heartbeat.evaluate_readiness(
+        scheduler_running=scheduler_running
     )
 
     if database_status == "unavailable":
         overall_status: Literal["ready", "degraded", "not_ready"] = "not_ready"
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    elif runner_status in {"stale", "degraded", "stopped"}:
+        overall_status = "degraded"
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     elif scheduler_status != "running":
         overall_status = "degraded"
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     else:
         overall_status = "ready"
 
@@ -77,7 +79,7 @@ def readiness_check(db: DatabaseSession, response: Response):
         checks=ReadinessChecks(
             database=database_status,
             scheduler=scheduler_status,
-            automation_runner="unknown",
+            automation_runner=runner_status,
         ),
     )
 

@@ -564,3 +564,79 @@ def test_dispatch_skips_scheduled_workflow_with_unexpected_action_fields(
         assert dispatch_due_scheduled_workflows(db, now) == []
     finally:
         db.close()
+
+
+def test_scheduled_trigger_logs_omit_raw_config_and_exception_details(
+    test_db,
+    automation_context,
+    monkeypatch,
+    caplog,
+):
+    from sqlalchemy.exc import IntegrityError
+
+    db = test_db()
+    secret_tz = "Secret/Zone_Value"
+    secret_action_value = "secret-notification-payload"
+    secret_db_detail = "password=supersecret-db-value"
+    secret_dispatch_detail = "internal-token-xyz"
+
+    try:
+        bad_trigger_wf = AutomationWorkflow(
+            organization_id=automation_context["organization_id"],
+            name="Secret Trigger Schedule",
+            trigger_type="scheduled",
+            trigger_config={"frequency": "daily", "timezone": secret_tz, "time": "bad"},
+            workflow_config=VALID_NOTIFICATION_CONFIG.copy(),
+            created_by=automation_context["user_id"],
+            is_active=True,
+        )
+        bad_action_wf = AutomationWorkflow(
+            organization_id=automation_context["organization_id"],
+            name="Secret Action Schedule",
+            trigger_type="scheduled",
+            trigger_config={"frequency": "daily", "timezone": "Asia/Kolkata", "time": "09:00"},
+            workflow_config={
+                "action": "read_business_data",
+                "extra": secret_action_value,
+            },
+            created_by=automation_context["user_id"],
+            is_active=True,
+        )
+        db.add_all([bad_trigger_wf, bad_action_wf])
+        db.commit()
+
+        integrity_wf = _create_scheduled_workflow(db, automation_context, "daily", time="09:00")
+        runtime_wf = _create_scheduled_workflow(db, automation_context, "daily", time="09:00")
+
+        original_flush = db.flush
+        flush_calls = 0
+
+        def failing_flush(*args, **kwargs):
+            nonlocal flush_calls
+            flush_calls += 1
+            if flush_calls == 1:
+                raise IntegrityError("INSERT", {}, Exception(secret_db_detail))
+            if flush_calls == 2:
+                raise RuntimeError(secret_dispatch_detail)
+            return original_flush(*args, **kwargs)
+
+        monkeypatch.setattr(db, "flush", failing_flush)
+
+        now = datetime(2026, 12, 24, 3, 30, tzinfo=UTC)
+        with caplog.at_level("WARNING", logger="app.services.scheduled_trigger_service"):
+            created = dispatch_due_scheduled_workflows(db, now)
+
+        assert created == []
+        assert integrity_wf.id != runtime_wf.id
+        assert "invalid trigger config (error_type=ValidationError)" in caplog.text
+        assert "invalid action policy (error_type=ValidationError)" in caplog.text
+        assert "error_type=IntegrityError" in caplog.text
+        assert "error_type=RuntimeError" in caplog.text
+        assert secret_tz not in caplog.text
+        assert secret_action_value not in caplog.text
+        assert secret_db_detail not in caplog.text
+        assert secret_dispatch_detail not in caplog.text
+        assert "Traceback" not in caplog.text
+        assert all(record.exc_info is None for record in caplog.records)
+    finally:
+        db.close()

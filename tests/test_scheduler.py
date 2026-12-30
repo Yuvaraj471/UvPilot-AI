@@ -42,10 +42,12 @@ def test_dispatch_scheduled_workflows_job(monkeypatch):
 
 def test_dispatch_scheduled_workflows_job_closes_session_on_error(
     monkeypatch,
+    caplog,
 ):
+    secret_detail = "db_password=supersecret host=internal-db"
     db = Mock()
     session_factory = Mock(return_value=db)
-    dispatch = Mock(side_effect=RuntimeError("Dispatch failed"))
+    dispatch = Mock(side_effect=RuntimeError(secret_detail))
 
     monkeypatch.setattr(scheduler_module, "SessionLocal", session_factory)
     monkeypatch.setattr(
@@ -54,11 +56,17 @@ def test_dispatch_scheduled_workflows_job_closes_session_on_error(
         dispatch,
     )
 
-    scheduler_module.dispatch_scheduled_workflows_job()
+    with caplog.at_level("ERROR", logger=scheduler_module.__name__):
+        scheduler_module.dispatch_scheduled_workflows_job()
 
     dispatch.assert_called_once_with(db)
     db.rollback.assert_called_once_with()
     db.close.assert_called_once_with()
+    assert "error_type=RuntimeError" in caplog.text
+    assert secret_detail not in caplog.text
+    assert "supersecret" not in caplog.text
+    assert "internal-db" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
 
 
 def test_dispatch_scheduled_workflows_job_isolates_error_across_runs(
@@ -108,6 +116,7 @@ def test_run_pending_executions_job_invokes_runner_with_session_factory(
     runner.assert_called_once_with(
         session_factory=session_factory,
         should_stop=scheduler_module._shutdown_event.is_set,
+        on_progress=scheduler_module.runner_heartbeat.record_tick_progress,
     )
     assert "claimed=2" in caplog.text
     assert "completed=2" in caplog.text
@@ -133,6 +142,11 @@ def test_run_pending_executions_job_handles_error_without_leaking_details(
     assert secret_detail not in caplog.text
     assert "supersecret" not in caplog.text
     assert "internal-db" not in caplog.text
+    snap = scheduler_module.runner_heartbeat.snapshot()
+    assert snap.last_failed_tick_at is not None
+    assert snap.last_successful_tick_at is not None
+    assert snap.consecutive_failures == 0
+    assert snap.tick_in_progress is False
 
 
 def test_configure_scheduler_registers_both_jobs_without_duplicates(monkeypatch):
@@ -174,7 +188,7 @@ def test_shutdown_scheduler_blocks_new_jobs_and_waits_for_inflight_runner(monkey
     finished = threading.Event()
     runner_calls = 0
 
-    def blocking_runner(*, session_factory, should_stop=None):
+    def blocking_runner(*, session_factory, should_stop=None, on_progress=None):
         nonlocal runner_calls
         runner_calls += 1
         started.set()
@@ -228,7 +242,7 @@ def test_shutdown_scheduler_times_out_when_inflight_exceeds_deadline(monkeypatch
     started = threading.Event()
     allow_finish = threading.Event()
 
-    def stuck_runner(*, session_factory, should_stop=None):
+    def stuck_runner(*, session_factory, should_stop=None, on_progress=None):
         started.set()
         allow_finish.wait(timeout=5)
         return RunnerTickSummary(worker_id="w-stuck")
@@ -292,7 +306,7 @@ def test_shutdown_scheduler_concurrent_calls_invoke_apscheduler_once(monkeypatch
     allow_finish = threading.Event()
     finished = threading.Event()
 
-    def blocking_runner(*, session_factory, should_stop=None):
+    def blocking_runner(*, session_factory, should_stop=None, on_progress=None):
         started.set()
         allow_finish.wait(timeout=5)
         finished.set()
@@ -357,7 +371,7 @@ def test_app_lifespan_starts_and_awaits_scheduler_shutdown(monkeypatch):
     allow_finish = threading.Event()
     finished = threading.Event()
 
-    def blocking_runner(*, session_factory, should_stop=None):
+    def blocking_runner(*, session_factory, should_stop=None, on_progress=None):
         started.set()
         allow_finish.wait(timeout=5)
         finished.set()

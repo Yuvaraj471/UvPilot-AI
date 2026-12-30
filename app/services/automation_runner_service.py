@@ -944,6 +944,7 @@ def run_pending_executions(
     worker_id: str | None = None,
     now_provider: Callable[[], datetime] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    on_progress: Callable[[], None] | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
     recovery_batch_size: int = DEFAULT_RECOVERY_BATCH_SIZE,
     lease_timeout_seconds: int = DEFAULT_LEASE_TIMEOUT_SECONDS,
@@ -958,6 +959,8 @@ def run_pending_executions(
         raise TypeError("now_provider must be callable.")
     if should_stop is not None and not callable(should_stop):
         raise TypeError("should_stop must be callable.")
+    if on_progress is not None and not callable(on_progress):
+        raise TypeError("on_progress must be callable.")
 
     validated_batch_size = _validate_positive_int(batch_size, "batch_size")
     validated_recovery_batch_size = _validate_positive_int(
@@ -1049,6 +1052,8 @@ def run_pending_executions(
             break
 
         outcome = _execute_claimed_action(claimed, active_registry)
+        if on_progress is not None:
+            on_progress()
 
         persist_time = _validate_timezone_aware(clock(), "now")
         persist_db = session_factory()
