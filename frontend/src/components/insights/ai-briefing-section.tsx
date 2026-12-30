@@ -201,7 +201,7 @@ export function AiBriefingSection({
           aria-live="polite"
           className="flex min-h-[168px] flex-col items-center justify-center gap-3 rounded-lg border border-ivory-200 bg-ivory-50/70 p-6 text-center"
         >
-          <Loader2 className="h-5 w-5 animate-spin text-navy-900" />
+          <Loader2 className="h-5 w-5 animate-spin text-navy-900 motion-reduce:animate-none" aria-hidden="true" />
           <div className="space-y-1">
             <p className="text-sm font-medium text-navy-900">
               Generating briefing with Google Gemini...
@@ -263,7 +263,7 @@ export function AiBriefingSection({
 
             <div className="min-w-0 rounded-lg border border-ivory-200 p-4">
               <h3 className="text-xs font-semibold text-navy-900">
-                Recommendations
+                AI-Generated Recommendations
               </h3>
               <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-ink-secondary">
                 {insights.recommendations.map((rec, index) => (

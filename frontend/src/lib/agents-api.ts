@@ -1,5 +1,6 @@
 import { backendApi } from "@/lib/api-client";
 import type {
+  AIInsightsUsageResponse,
   FinanceAgentRequest,
   LeadAgentRequest,
   LeadAgentResponse,
@@ -7,6 +8,17 @@ import type {
   ProjectAgentRequest,
   SpecializedAgentResponse,
 } from "@/types/agents";
+
+export function fetchAiInsightsUsage(
+  organizationId: string,
+  signal?: AbortSignal
+): Promise<AIInsightsUsageResponse> {
+  return backendApi<AIInsightsUsageResponse>("/analytics/insights/usage", {
+    method: "GET",
+    organizationId,
+    signal,
+  });
+}
 
 export function runLeadAgent(
   organizationId: string,

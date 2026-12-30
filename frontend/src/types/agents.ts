@@ -53,3 +53,20 @@ export interface SpecializedAgentResponse {
   scope: Record<string, unknown>;
   analysis: AgentAnalysisResponse;
 }
+
+/**
+ * Exact mirror of FastAPI AIInsightsUsageResponse
+ * (app/services/ai_usage_service.py).
+ * Endpoint: GET /api/v1/analytics/insights/usage (owner/admin/manager only).
+ */
+export interface AIInsightsUsageResponse {
+  organization_id: string;
+  date: string; // UTC YYYY-MM-DD
+  generations: number;
+  cache_hits: number;
+  cache_misses: number;
+  quota_rejections: number;
+  last_generated_at: string | null;
+  last_cache_hit_at: string | null;
+  daily_limit: number;
+}

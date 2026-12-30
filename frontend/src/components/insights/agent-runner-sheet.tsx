@@ -172,8 +172,10 @@ export function AgentRunnerSheet({
   const agentSlugRef = React.useRef(agentSlug);
   const prevKeyRef = React.useRef<string | null>(null);
 
-  orgIdRef.current = organizationId;
-  agentSlugRef.current = agentSlug;
+  React.useEffect(() => {
+    orgIdRef.current = organizationId;
+    agentSlugRef.current = agentSlug;
+  });
 
   // Reset form/results on close, agent switch, or organization switch.
   React.useEffect(() => {

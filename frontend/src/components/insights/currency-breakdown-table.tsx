@@ -26,7 +26,7 @@ function LoadingSkeleton() {
       aria-label="Loading currency breakdown"
       className="rounded-xl border border-ivory-200 bg-white p-5"
     >
-      <div className="animate-pulse space-y-4">
+      <div className="animate-pulse space-y-4 motion-reduce:animate-none">
         <div className="h-4 w-52 rounded bg-ivory-200" />
         <div className="h-3 w-72 max-w-full rounded bg-ivory-100" />
         <div className="space-y-2.5 pt-2">
@@ -59,12 +59,17 @@ export function CurrencyBreakdownTable({
     >
       <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <h2
-            id="currency-breakdown-heading"
-            className="text-sm font-semibold text-navy-900"
-          >
-            Financial Breakdown by Currency
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2
+              id="currency-breakdown-heading"
+              className="text-sm font-semibold text-navy-900"
+            >
+              Financial Breakdown by Currency
+            </h2>
+            <Badge variant="default" className="text-[10.5px] font-medium">
+              Backend-reported
+            </Badge>
+          </div>
           <p className="mt-0.5 text-xs text-ink-muted">
             Every returned currency is displayed separately in its original ISO
             code. Amounts are never converted or combined across currencies.
@@ -310,7 +315,8 @@ export function CurrencyBreakdownTable({
             Invoiced and Period Invoice Outstanding cover invoices issued within
             this period. Collected Revenue reflects payments dated within this
             period. Expenses include recorded (non-voided) expenses dated within
-            this period. Net Cash Flow equals Collected Revenue minus Expenses.
+            this period. Net Cash Flow is a derived figure equal to Collected
+            Revenue minus Expenses.
           </p>
         </div>
       )}

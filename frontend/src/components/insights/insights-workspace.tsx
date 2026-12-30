@@ -7,6 +7,7 @@ import { AgentDetailSheet } from "@/components/insights/agent-detail-sheet";
 import { AgentRunnerSheet } from "@/components/insights/agent-runner-sheet";
 import { AgentsDirectorySection } from "@/components/insights/agents-directory-section";
 import { AiBriefingSection } from "@/components/insights/ai-briefing-section";
+import { AiUsageCard } from "@/components/insights/ai-usage-card";
 import { CurrencyBreakdownTable } from "@/components/insights/currency-breakdown-table";
 import { DateRangeToolbar } from "@/components/dashboard/date-range-toolbar";
 import { FinancialSummaryChart } from "@/components/dashboard/financial-summary-chart";
@@ -18,6 +19,7 @@ import {
   ForbiddenBlock,
   LoadingBlock,
 } from "@/components/app/state-blocks";
+import { Badge } from "@/components/ui/badge";
 import {
   AI_AGENT_CATALOG_SUMMARY,
   parseAgentSlug,
@@ -145,8 +147,10 @@ export function InsightsWorkspace({
   const insightsTabRef = React.useRef<HTMLButtonElement | null>(null);
   const agentsTabRef = React.useRef<HTMLButtonElement | null>(null);
 
-  orgIdRef.current = organizationId;
-  appliedRangeRef.current = appliedRange;
+  React.useEffect(() => {
+    orgIdRef.current = organizationId;
+    appliedRangeRef.current = appliedRange;
+  });
 
   // One-way URL -> State date-range sync for browser Back/Forward
   React.useEffect(() => {
@@ -577,7 +581,7 @@ export function InsightsWorkspace({
           onClick={handleOpenInsightsTab}
           onKeyDown={handleTabKeyDown}
           className={cn(
-            "inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-900 focus-visible:ring-offset-1 sm:flex-none",
+            "inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-900 focus-visible:ring-offset-1 motion-reduce:transition-none sm:min-h-0 sm:flex-none",
             activeTab === "insights"
               ? "bg-white text-navy-900 shadow-sm"
               : "text-ink-secondary hover:text-navy-900"
@@ -597,7 +601,7 @@ export function InsightsWorkspace({
           onClick={handleOpenAgentsTab}
           onKeyDown={handleTabKeyDown}
           className={cn(
-            "inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-900 focus-visible:ring-offset-1 sm:flex-none",
+            "inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-900 focus-visible:ring-offset-1 motion-reduce:transition-none sm:min-h-0 sm:flex-none",
             activeTab === "agents"
               ? "bg-white text-navy-900 shadow-sm"
               : "text-ink-secondary hover:text-navy-900"
@@ -670,12 +674,19 @@ export function InsightsWorkspace({
           {showAnalyticsContent && (
             <div className="space-y-5">
               <div className="px-0.5">
-                <h2 className="text-sm font-semibold text-navy-900">
-                  Period Metrics · Calculated from Database
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold text-navy-900">
+                    Period Metrics · Calculated from Database
+                  </h2>
+                  <Badge variant="default" className="text-[10.5px] font-medium">
+                    Backend-reported analytics
+                  </Badge>
+                </div>
                 <p className="mt-0.5 text-xs text-ink-muted">
                   Exact aggregate totals from your workspace records, grouped by
-                  original currency without cross-currency conversion.
+                  original currency without cross-currency conversion. Derived
+                  figures (such as net cash flow and overdue indicators) are
+                  explicitly labeled.
                 </p>
               </div>
 
@@ -721,6 +732,11 @@ export function InsightsWorkspace({
           aria-labelledby="tab-agents"
           className="space-y-5"
         >
+          <AiUsageCard
+            organizationId={organizationId}
+            role={role}
+            roleReady={roleReady}
+          />
           <AgentsDirectorySection
             role={role}
             onSelectAgent={handleSelectAgent}

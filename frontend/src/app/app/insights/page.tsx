@@ -4,11 +4,13 @@ import * as React from "react";
 import { CreateOrgCard } from "@/components/app/create-org-card";
 import { useSession } from "@/components/app/session-context";
 import {
+  DashboardSkeleton,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  PageHeaderSkeleton,
 } from "@/components/app/state-blocks";
 import { InsightsWorkspace } from "@/components/insights/insights-workspace";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default function InsightsPage() {
   const {
@@ -22,22 +24,25 @@ export default function InsightsPage() {
   } = useSession();
 
   if (loadingOrgs) {
-    return <LoadingBlock label="Loading business insights..." />;
+    return (
+      <div className="space-y-6">
+        <PageHeaderSkeleton />
+        <DashboardSkeleton />
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
-      <div className="min-w-0">
-        <p className="text-xs font-medium text-ink-muted">Intelligence</p>
-        <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight text-navy-900 sm:text-[28px]">
-          Business Insights &amp; AI Agents
-        </h1>
-        <p className="mt-1 break-words text-sm text-ink-secondary">
-          {activeOrg
-            ? `Period analytics, on-demand AI briefings, and agent capability status for ${activeOrg.name}.`
-            : "Period analytics, on-demand AI briefings, and agent capability status."}
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Intelligence"
+        title="Business Insights & AI Agents"
+        description={
+          activeOrg
+            ? `Period analytics, daily AI quota usage, on-demand briefings, and specialized read-only agents for ${activeOrg.name}.`
+            : "Period analytics, on-demand AI briefings, and specialized read-only agents."
+        }
+      />
 
       {error ? (
         errorStatus === 403 ? (
@@ -52,9 +57,7 @@ export default function InsightsPage() {
       ) : organizations.length === 0 ? (
         <CreateOrgCard />
       ) : activeOrg ? (
-        <React.Suspense
-          fallback={<LoadingBlock label="Loading insights workspace..." />}
-        >
+        <React.Suspense fallback={<DashboardSkeleton />}>
           <InsightsWorkspace
             organizationId={activeOrg.id}
             role={activeRole}
