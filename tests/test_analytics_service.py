@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -19,6 +19,9 @@ from app.models.user import User
 from app.schemas.invoice import InvoiceCreate, InvoiceItemCreate
 from app.schemas.payment import PaymentCreate
 from app.services.analytics_service import (
+    MAX_ANALYTICS_DATE_RANGE_DAYS,
+    _utc_timestamp_range,
+    get_business_analytics,
     get_financial_analytics,
     get_lead_analytics,
     get_project_analytics,
@@ -492,8 +495,6 @@ def test_task_analytics_excludes_another_organization(
 
 
 def test_get_business_analytics_success(test_db, analytics_context):
-    from app.services.analytics_service import get_business_analytics
-
     db = test_db()
 
     try:
@@ -519,8 +520,6 @@ def test_get_business_analytics_success(test_db, analytics_context):
 
 
 def test_get_business_analytics_invalid_date_range(test_db, analytics_context):
-    from app.services.analytics_service import get_business_analytics
-
     db = test_db()
 
     try:
@@ -535,5 +534,175 @@ def test_get_business_analytics_invalid_date_range(test_db, analytics_context):
                 end_date=date(2026, 12, 1),
             )
 
+    finally:
+        db.close()
+
+
+def test_utc_half_open_boundaries_across_leads_projects_tasks(test_db, analytics_context):
+    start_date = date(2026, 12, 1)
+    end_date = date(2026, 12, 31)
+    start_dt, end_dt = _utc_timestamp_range(start_date, end_date)
+    assert start_dt == datetime(2026, 12, 1, 0, 0, 0, tzinfo=UTC)
+    assert end_dt == datetime(2027, 1, 1, 0, 0, 0, tzinfo=UTC)
+    assert MAX_ANALYTICS_DATE_RANGE_DAYS == 366
+
+    db = test_db()
+    try:
+        user = db.query(User).first()
+        org_id = analytics_context["organization_id"]
+
+        before_start = datetime(2026, 11, 30, 23, 59, 59, 999999, tzinfo=UTC)
+        at_start = datetime(2026, 12, 1, 0, 0, 0, tzinfo=UTC)
+        just_before_end = datetime(2026, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
+        at_end_exclusive = datetime(2027, 1, 1, 0, 0, 0, tzinfo=UTC)
+        # 2026-12-01 02:00+05:30 == 2026-11-30 20:30 UTC (outside range in UTC)
+        ist_before_utc = datetime(
+            2026,
+            12,
+            1,
+            2,
+            0,
+            0,
+            tzinfo=timezone(timedelta(hours=5, minutes=30)),
+        ).astimezone(UTC)
+        assert ist_before_utc < start_dt
+
+        db.add_all(
+            [
+                Lead(
+                    organization_id=org_id,
+                    name="Before",
+                    status="new",
+                    created_by=user.id,
+                    created_at=before_start,
+                ),
+                Lead(
+                    organization_id=org_id,
+                    name="Start",
+                    status="new",
+                    created_by=user.id,
+                    created_at=at_start,
+                ),
+                Lead(
+                    organization_id=org_id,
+                    name="EndIn",
+                    status="converted",
+                    created_by=user.id,
+                    created_at=just_before_end,
+                ),
+                Lead(
+                    organization_id=org_id,
+                    name="EndOut",
+                    status="new",
+                    created_by=user.id,
+                    created_at=at_end_exclusive,
+                ),
+                Lead(
+                    organization_id=org_id,
+                    name="ISTOut",
+                    status="new",
+                    created_by=user.id,
+                    created_at=ist_before_utc,
+                ),
+            ]
+        )
+        p_in = Project(
+            organization_id=org_id,
+            name="P Start",
+            status="active",
+            created_by=user.id,
+            created_at=at_start,
+        )
+        p_end_in = Project(
+            organization_id=org_id,
+            name="P EndIn",
+            status="completed",
+            created_by=user.id,
+            created_at=just_before_end,
+        )
+        p_before = Project(
+            organization_id=org_id,
+            name="P Before",
+            status="active",
+            created_by=user.id,
+            created_at=before_start,
+        )
+        p_after = Project(
+            organization_id=org_id,
+            name="P After",
+            status="active",
+            created_by=user.id,
+            created_at=at_end_exclusive,
+        )
+        db.add_all([p_in, p_end_in, p_before, p_after])
+        db.flush()
+
+        db.add_all(
+            [
+                Task(
+                    organization_id=org_id,
+                    project_id=p_in.id,
+                    title="T Before",
+                    status="todo",
+                    created_by=user.id,
+                    created_at=before_start,
+                ),
+                Task(
+                    organization_id=org_id,
+                    project_id=p_in.id,
+                    title="T Start",
+                    status="todo",
+                    created_by=user.id,
+                    created_at=at_start,
+                ),
+                Task(
+                    organization_id=org_id,
+                    project_id=p_in.id,
+                    title="T EndIn",
+                    status="completed",
+                    created_by=user.id,
+                    created_at=just_before_end,
+                ),
+                Task(
+                    organization_id=org_id,
+                    project_id=p_in.id,
+                    title="T After",
+                    status="todo",
+                    created_by=user.id,
+                    created_at=at_end_exclusive,
+                ),
+            ]
+        )
+        db.commit()
+
+        lead_res = get_lead_analytics(db, org_id, start_date, end_date)
+        assert lead_res.total_leads == 2
+        assert lead_res.converted_leads == 1
+        assert get_project_analytics(db, org_id, start_date, end_date).total_projects == 2
+        task_res = get_task_analytics(db, org_id, start_date, end_date)
+        assert task_res.total_tasks == 2
+        assert task_res.completed_tasks == 1
+    finally:
+        db.close()
+
+
+def test_analytics_service_rejects_range_exceeding_366_days(test_db, analytics_context):
+    db = test_db()
+    try:
+        res = get_business_analytics(
+            db,
+            analytics_context["organization_id"],
+            date(2024, 1, 1),
+            date(2024, 12, 31),
+        )
+        assert res.start_date == date(2024, 1, 1)
+
+        with pytest.raises(ValueError, match="cannot exceed 366 days"):
+            get_business_analytics(
+                db,
+                analytics_context["organization_id"],
+                date(2026, 1, 1),
+                date(2027, 1, 2),
+            )
     finally:
         db.close()

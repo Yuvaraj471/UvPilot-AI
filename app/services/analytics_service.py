@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -19,6 +19,30 @@ from app.schemas.analytics import (
     TaskAnalyticsResponse,
 )
 
+MAX_ANALYTICS_DATE_RANGE_DAYS = 366
+
+
+def validate_date_range(start_date: date, end_date: date) -> None:
+    """Validate an inclusive calendar-date range for analytics queries."""
+
+    if start_date > end_date:
+        raise ValueError("Start date cannot be after end date.")
+
+    if (end_date - start_date).days + 1 > MAX_ANALYTICS_DATE_RANGE_DAYS:
+        raise ValueError(f"Date range cannot exceed {MAX_ANALYTICS_DATE_RANGE_DAYS} days.")
+
+    if end_date == date.max:
+        raise ValueError("End date is out of supported range.")
+
+
+def _utc_timestamp_range(start_date: date, end_date: date) -> tuple[datetime, datetime]:
+    """Return half-open UTC timestamp bounds [start, end_next_day) for inclusive dates."""
+
+    validate_date_range(start_date, end_date)
+    start_dt = datetime.combine(start_date, time.min, tzinfo=UTC)
+    end_dt = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=UTC)
+    return start_dt, end_dt
+
 
 def get_financial_analytics(
     db: Session,
@@ -27,6 +51,8 @@ def get_financial_analytics(
     end_date: date,
 ) -> list[FinancialMetric]:
     """Calculate organization financial metrics grouped by currency."""
+
+    validate_date_range(start_date, end_date)
 
     currencies = set()
 
@@ -128,12 +154,14 @@ def get_lead_analytics(
 ) -> LeadAnalyticsResponse:
     """Calculate lead conversion metrics for an organization."""
 
+    start_dt, end_dt = _utc_timestamp_range(start_date, end_date)
+
     total_leads = (
         db.query(func.count(Lead.id))
         .filter(
             Lead.organization_id == organization_id,
-            func.date(Lead.created_at) >= start_date,
-            func.date(Lead.created_at) <= end_date,
+            Lead.created_at >= start_dt,
+            Lead.created_at < end_dt,
         )
         .scalar()
     )
@@ -143,8 +171,8 @@ def get_lead_analytics(
         .filter(
             Lead.organization_id == organization_id,
             Lead.status == "converted",
-            func.date(Lead.created_at) >= start_date,
-            func.date(Lead.created_at) <= end_date,
+            Lead.created_at >= start_dt,
+            Lead.created_at < end_dt,
         )
         .scalar()
     )
@@ -166,10 +194,12 @@ def get_project_analytics(
 ) -> ProjectAnalyticsResponse:
     """Calculate project performance metrics for an organization."""
 
+    start_dt, end_dt = _utc_timestamp_range(start_date, end_date)
+
     base_query = db.query(Project).filter(
         Project.organization_id == organization_id,
-        func.date(Project.created_at) >= start_date,
-        func.date(Project.created_at) <= end_date,
+        Project.created_at >= start_dt,
+        Project.created_at < end_dt,
     )
 
     total_projects = base_query.count()
@@ -203,10 +233,12 @@ def get_task_analytics(
 ) -> TaskAnalyticsResponse:
     """Calculate task performance metrics for an organization."""
 
+    start_dt, end_dt = _utc_timestamp_range(start_date, end_date)
+
     base_query = db.query(Task).filter(
         Task.organization_id == organization_id,
-        func.date(Task.created_at) >= start_date,
-        func.date(Task.created_at) <= end_date,
+        Task.created_at >= start_dt,
+        Task.created_at < end_dt,
     )
 
     total_tasks = base_query.count()
@@ -240,8 +272,7 @@ def get_business_analytics(
 ) -> BusinessAnalyticsResponse:
     """Calculate combined business analytics for an organization."""
 
-    if start_date > end_date:
-        raise ValueError("Start date cannot be after end date.")
+    validate_date_range(start_date, end_date)
 
     financial = get_financial_analytics(
         db,

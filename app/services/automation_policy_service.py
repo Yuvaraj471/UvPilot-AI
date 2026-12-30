@@ -5,6 +5,10 @@ ACTION_POLICIES = {
         "risk_level": "high",
         "requires_approval": True,
     },
+    "qualify_lead_ai": {
+        "risk_level": "medium",
+        "requires_approval": True,
+    },
     "read_business_data": {
         "risk_level": "low",
         "requires_approval": False,

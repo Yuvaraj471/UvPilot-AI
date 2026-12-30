@@ -216,7 +216,7 @@ def test_default_registry_registers_all_supported_actions_deterministically():
     registry_b = build_default_executor_registry()
 
     expected_actions = tuple(sorted(ACTION_CONFIG_SCHEMAS))
-    assert expected_actions == ("read_business_data", "send_notification")
+    assert expected_actions == ("qualify_lead_ai", "read_business_data", "send_notification")
     assert registry_a.list_actions() == expected_actions
     assert registry_b.list_actions() == expected_actions
     assert "read_business_data" in registry_a

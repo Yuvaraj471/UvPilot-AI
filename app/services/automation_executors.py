@@ -1,3 +1,4 @@
+import math
 import re
 import smtplib
 import ssl
@@ -14,6 +15,14 @@ from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.llm import (
+    AIProviderRateLimitError,
+    AIProviderTimeoutError,
+    AIProviderUnavailableError,
+    classify_ai_provider_error,
+)
+from app.models.automation_workflow import AutomationWorkflow
+from app.models.lead import Lead
 from app.models.organization import Organization
 from app.models.organization_membership import OrganizationMembership
 from app.models.user import User
@@ -24,6 +33,12 @@ from app.schemas.automation_action import (
     MAX_NOTIFICATION_SUBJECT_LENGTH,
     AutomationActionName,
     validate_action_configuration,
+)
+from app.services.ai_usage_service import (
+    AIQuotaExceededError,
+    AIQuotaUnavailableError,
+    enforce_ai_quota,
+    record_generation_success,
 )
 from app.services.analytics_service import get_business_analytics
 from app.services.email_service import send_automation_notification_email
@@ -844,6 +859,305 @@ class SendNotificationExecutor:
         )
 
 
+_ALLOWED_LEAD_PRIORITIES = frozenset({"hot", "warm", "cold"})
+
+
+def _normalize_structured_lead_field(value: str | None, max_length: int) -> str | None:
+    """Normalize a bounded structured text field without newlines or extra whitespace."""
+
+    if not isinstance(value, str):
+        return None
+    normalized = " ".join(value.split())
+    if not normalized:
+        return None
+    return normalized[:max_length]
+
+
+def _invoke_default_lead_qualification_graph(state: dict[str, Any]) -> Any:
+    """Invoke the existing compiled LangGraph lead qualification workflow."""
+
+    from app.graph.lead_qualification_graph import build_lead_qualification_graph
+
+    graph = build_lead_qualification_graph()
+    return graph.invoke(state)
+
+
+class QualifyLeadAiExecutor:
+    """Advisory, read-only executor invoking the existing Lead Qualification LangGraph.
+
+    Guarantees:
+    - Strictly organization-scoped workflow and lead checks.
+    - Excludes direct PII fields and free-text lead.notes (no reliable PII
+      sanitization mechanism exists).
+    - Closes DB session before calling Redis quotas or Gemini.
+    - Enforces AI quota once per execution (graph node does not enforce quota).
+    - Fails permanently on exhausted quota to avoid automatic retry storms
+      inside the same quota window, while keeping Redis outages retryable and
+      fail-closed.
+    - Never caches lead data or mutates business records/notifications.
+    """
+
+    action_name: Literal["qualify_lead_ai"] = "qualify_lead_ai"
+
+    def __init__(
+        self,
+        session_factory: Callable[[], Session] | None = None,
+        *,
+        graph_runner: Callable[[dict[str, Any]], Any] | None = None,
+    ) -> None:
+        if session_factory is not None and not callable(session_factory):
+            raise TypeError("session_factory must be callable.")
+        if graph_runner is not None and not callable(graph_runner):
+            raise TypeError("graph_runner must be callable.")
+
+        self._session_factory = session_factory
+        self._graph_runner = graph_runner or _invoke_default_lead_qualification_graph
+
+    def _load_structured_lead_context(
+        self,
+        db: Session,
+        *,
+        context: ExecutionContext,
+        lead_id: UUID,
+    ) -> str:
+        organization = db.execute(
+            select(Organization.is_active).where(Organization.id == context.organization_id)
+        ).first()
+        if organization is None:
+            raise PermanentExecutionError(
+                "Organization was not found for this execution.",
+                code="organization_not_found",
+            )
+        if not organization[0]:
+            raise PermanentExecutionError(
+                "Organization is inactive and cannot run lead qualification.",
+                code="organization_inactive",
+            )
+
+        workflow_exists = db.scalar(
+            select(AutomationWorkflow.id).where(
+                AutomationWorkflow.id == context.workflow_id,
+                AutomationWorkflow.organization_id == context.organization_id,
+            )
+        )
+        if workflow_exists is None:
+            raise PermanentExecutionError(
+                "Workflow was not found in this organization.",
+                code="workflow_not_found",
+            )
+
+        lead = db.scalar(
+            select(Lead).where(
+                Lead.id == lead_id,
+                Lead.organization_id == context.organization_id,
+            )
+        )
+        if lead is None:
+            raise PermanentExecutionError(
+                "Lead was not found in this organization.",
+                code="lead_not_found",
+            )
+
+        parts = [f"Lead status: {lead.status}"]
+        normalized_source = _normalize_structured_lead_field(lead.source, 100)
+        if normalized_source is not None:
+            parts.append(f"Source: {normalized_source}")
+        normalized_company = _normalize_structured_lead_field(lead.company, 150)
+        if normalized_company is not None:
+            parts.append(f"Company: {normalized_company}")
+
+        # Free-text lead.notes is intentionally excluded because no reliable
+        # PII sanitization mechanism exists in this repository.
+        if len(parts) < 2:
+            raise PermanentExecutionError(
+                "Lead does not contain enough structured qualification context.",
+                code="insufficient_lead_context",
+            )
+
+        enquiry_text = "\n".join(parts).strip()
+        if len(enquiry_text) < 10:
+            raise PermanentExecutionError(
+                "Lead does not contain enough structured qualification context.",
+                code="insufficient_lead_context",
+            )
+
+        return enquiry_text
+
+    def _validate_graph_output(self, raw_result: Any) -> dict[str, Any]:
+        if not isinstance(raw_result, dict) or not raw_result:
+            raise PermanentExecutionError(
+                "Lead qualification graph returned an empty or invalid result.",
+                code="invalid_graph_output",
+            )
+
+        priority = raw_result.get("priority")
+        reasoning = raw_result.get("reasoning")
+        confidence = raw_result.get("confidence")
+        recommendation = raw_result.get("recommendation")
+
+        if priority not in _ALLOWED_LEAD_PRIORITIES:
+            raise PermanentExecutionError(
+                "Lead qualification graph returned an invalid priority.",
+                code="invalid_graph_output",
+            )
+
+        if not isinstance(reasoning, str) or not (10 <= len(reasoning.strip()) <= 1000):
+            raise PermanentExecutionError(
+                "Lead qualification graph returned invalid reasoning.",
+                code="invalid_graph_output",
+            )
+
+        if (
+            isinstance(confidence, bool)
+            or not isinstance(confidence, (int, float))
+            or not math.isfinite(float(confidence))
+            or not (0.0 <= float(confidence) <= 1.0)
+        ):
+            raise PermanentExecutionError(
+                "Lead qualification graph returned an invalid confidence score.",
+                code="invalid_graph_output",
+            )
+
+        if not isinstance(recommendation, str) or not (1 <= len(recommendation.strip()) <= 500):
+            raise PermanentExecutionError(
+                "Lead qualification graph returned an invalid recommendation.",
+                code="invalid_graph_output",
+            )
+
+        return {
+            "priority": priority,
+            "reasoning": reasoning.strip(),
+            "confidence": float(confidence),
+            "recommendation": recommendation.strip(),
+        }
+
+    def execute(
+        self,
+        context: ExecutionContext,
+        action_config: dict[str, Any],
+    ) -> ExecutionResult:
+        validated_config = _validate_executor_invocation(
+            context,
+            action_config,
+            self.action_name,
+        )
+
+        lead_id = UUID(validated_config["lead_id"])
+
+        if self._session_factory is None:
+            raise PermanentExecutionError(
+                "Database session factory is not configured for action 'qualify_lead_ai'.",
+                code="missing_dependency",
+            )
+
+        try:
+            db = self._session_factory()
+        except (OperationalError, SQLAlchemyTimeoutError, TimeoutError) as exc:
+            raise RetryableExecutionError(
+                "Temporary database failure while opening session for lead qualification.",
+                code="transient_database_error",
+            ) from exc
+        except Exception as exc:
+            raise PermanentExecutionError(
+                "Failed to open database session for lead qualification.",
+                code="lead_qualification_session_failed",
+            ) from exc
+
+        try:
+            enquiry_text = self._load_structured_lead_context(
+                db,
+                context=context,
+                lead_id=lead_id,
+            )
+        except AutomationExecutionError:
+            db.rollback()
+            raise
+        except (OperationalError, SQLAlchemyTimeoutError, TimeoutError) as exc:
+            db.rollback()
+            raise RetryableExecutionError(
+                "Temporary database failure while loading lead qualification context.",
+                code="transient_database_error",
+            ) from exc
+        except Exception as exc:
+            db.rollback()
+            raise PermanentExecutionError(
+                "Failed to prepare lead qualification context.",
+                code="lead_qualification_failed",
+            ) from exc
+        finally:
+            db.close()
+
+        # Single-point AI quota enforcement (the graph node does not enforce quota).
+        # Quota exhaustion is classified as permanent so the runner does not retry
+        # repeatedly inside the same exhausted window (e.g., org_daily resets at UTC
+        # midnight, while runner backoff ignores retry_after_seconds). Admins can
+        # manually retry after the quota window resets.
+        try:
+            enforce_ai_quota(
+                organization_id=context.organization_id,
+                user_id=context.requested_by,
+            )
+        except AIQuotaExceededError as exc:
+            raise PermanentExecutionError(
+                "AI qualification quota exceeded. Retry manually after the quota window resets.",
+                code="ai_quota_exceeded",
+            ) from exc
+        except AIQuotaUnavailableError as exc:
+            raise RetryableExecutionError(
+                "AI quota service is temporarily unavailable.",
+                code="ai_quota_unavailable",
+            ) from exc
+
+        initial_state: dict[str, Any] = {
+            "enquiry": enquiry_text,
+            "priority": None,
+            "reasoning": None,
+            "confidence": None,
+            "recommendation": None,
+        }
+
+        try:
+            raw_result = self._graph_runner(initial_state)
+        except AutomationExecutionError:
+            raise
+        except Exception as exc:
+            classified = classify_ai_provider_error(exc)
+            if classified is not None:
+                if isinstance(
+                    classified,
+                    (
+                        AIProviderRateLimitError,
+                        AIProviderTimeoutError,
+                        AIProviderUnavailableError,
+                    ),
+                ):
+                    raise RetryableExecutionError(
+                        classified.public_message,
+                        code=classified.code,
+                    ) from exc
+                raise PermanentExecutionError(
+                    classified.public_message,
+                    code=classified.code,
+                ) from exc
+            raise PermanentExecutionError(
+                "Lead qualification execution failed.",
+                code="lead_qualification_failed",
+            ) from exc
+
+        record_generation_success(organization_id=context.organization_id)
+        validated_output = self._validate_graph_output(raw_result)
+
+        return ExecutionResult(
+            message="Lead qualification analysis completed (advisory only).",
+            data={
+                "lead_id": str(lead_id),
+                "advisory_only": True,
+                **validated_output,
+            },
+            success=True,
+        )
+
+
 class ActionExecutorRegistry:
     """Deterministic registry mapping action names to executor instances."""
 
@@ -913,6 +1227,7 @@ def build_default_executor_registry(
     *,
     session_factory: Callable[[], Session] | None = None,
     notification_delivery_service: NotificationDeliveryService | Callable[..., Any] | None = None,
+    lead_qualification_graph_runner: Callable[[dict[str, Any]], Any] | None = None,
 ) -> ActionExecutorRegistry:
     """Build a fresh registry with concrete action executors.
 
@@ -935,6 +1250,12 @@ def build_default_executor_registry(
         SendNotificationExecutor(
             session_factory=session_factory,
             delivery_service=resolved_delivery,
+        )
+    )
+    registry.register(
+        QualifyLeadAiExecutor(
+            session_factory=session_factory,
+            graph_runner=lead_qualification_graph_runner,
         )
     )
 

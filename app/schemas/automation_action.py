@@ -7,7 +7,7 @@ MAX_ACTION_NAME_LENGTH = 100
 MAX_NOTIFICATION_SUBJECT_LENGTH = 200
 MAX_NOTIFICATION_MESSAGE_LENGTH = 5000
 
-AutomationActionName = Literal["read_business_data", "send_notification"]
+AutomationActionName = Literal["read_business_data", "send_notification", "qualify_lead_ai"]
 NotificationRecipientType = Literal["organization", "member"]
 
 
@@ -102,12 +102,36 @@ class SendNotificationActionConfig(BaseModel):
         return self
 
 
+class QualifyLeadAiActionConfig(BaseModel):
+    """Validate configuration for the advisory qualify_lead_ai automation action."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    action: Literal["qualify_lead_ai"] = Field(
+        description="Action identifier for advisory LangGraph lead qualification."
+    )
+    lead_id: UUID = Field(description="Lead UUID belonging to the execution organization.")
+
+    @field_validator("lead_id", mode="before")
+    @classmethod
+    def validate_lead_id(cls, value: object) -> UUID:
+        if isinstance(value, UUID):
+            return value
+        if isinstance(value, str):
+            try:
+                return UUID(value.strip())
+            except ValueError as exc:
+                raise ValueError("lead_id must be a valid UUID.") from exc
+        raise ValueError("lead_id must be a valid UUID.")
+
+
 ACTION_CONFIG_SCHEMAS: dict[
     str,
-    type[ReadBusinessDataActionConfig | SendNotificationActionConfig],
+    type[ReadBusinessDataActionConfig | SendNotificationActionConfig | QualifyLeadAiActionConfig],
 ] = {
     "read_business_data": ReadBusinessDataActionConfig,
     "send_notification": SendNotificationActionConfig,
+    "qualify_lead_ai": QualifyLeadAiActionConfig,
 }
 
 
