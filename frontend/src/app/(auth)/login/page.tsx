@@ -77,7 +77,7 @@ function LoginForm() {
         setSubmitting(false);
       }
     },
-    [router, safeRedirectTarget]
+    [router, safeRedirectTarget, setError, setSubmitting]
   );
 
   return (
@@ -149,20 +149,12 @@ function LoginForm() {
         </div>
 
         <div>
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="login-password"
-              className="block text-xs font-medium text-navy-900"
-            >
-              Password
-            </label>
-            <Link
-              href="/forgot-password"
-              className="text-xs font-medium text-ink-secondary underline-offset-4 hover:text-navy-900 hover:underline"
-            >
-              Forgot password?
-            </Link>
-          </div>
+          <label
+            htmlFor="login-password"
+            className="block text-xs font-medium text-navy-900"
+          >
+            Password
+          </label>
           <input
             id="login-password"
             type="password"
@@ -174,6 +166,14 @@ function LoginForm() {
             placeholder="Enter your password"
             className="mt-1.5 h-11 w-full rounded-lg border border-ivory-300 bg-ivory-50/50 px-3.5 text-sm text-navy-900 placeholder:text-ink-muted/60 focus:border-navy-900 focus:bg-white disabled:opacity-60"
           />
+          <div className="mt-1.5 flex justify-end">
+            <Link
+              href="/forgot-password"
+              className="text-xs font-medium text-ink-secondary underline-offset-4 hover:text-navy-900 hover:underline"
+            >
+              Forgot password?
+            </Link>
+          </div>
         </div>
 
         <Button
