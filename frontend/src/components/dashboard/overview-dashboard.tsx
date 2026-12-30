@@ -3,14 +3,18 @@
 import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AiInsightsPanel } from "@/components/dashboard/ai-insights-panel";
+import { AttentionPanel } from "@/components/dashboard/attention-panel";
 import { AutomationsActivityCard } from "@/components/dashboard/automations-activity-card";
 import { DateRangeToolbar } from "@/components/dashboard/date-range-toolbar";
 import { FinancialSummaryChart } from "@/components/dashboard/financial-summary-chart";
 import { KpiSummaryRow } from "@/components/dashboard/kpi-summary-row";
 import { OperationsProgressCard } from "@/components/dashboard/operations-progress-card";
+import { QuickActions } from "@/components/dashboard/quick-actions";
 import { RecentActivityStrip } from "@/components/dashboard/recent-activity-strip";
 import { ErrorBlock, ForbiddenBlock } from "@/components/app/state-blocks";
+import { canViewPendingApprovalBadge } from "@/lib/app-shell-helpers";
 import { ApiError, backendApi } from "@/lib/api-client";
+import { fetchExecutionSummary } from "@/lib/automations-api";
 import { pickDefaultCurrency } from "@/lib/currency";
 import {
   buildDateRangeSearchParams,
@@ -22,6 +26,8 @@ import {
   type FixedDateRangePreset,
   getDateRangeForPreset,
 } from "@/lib/date-ranges";
+import type { MemberRole } from "@/types/api";
+import type { AutomationExecutionSummaryResponse } from "@/types/automations";
 import type {
   AgentAnalysisResponse,
   AutomationExecutionListResponse,
@@ -37,9 +43,54 @@ import type {
 
 interface OverviewDashboardProps {
   organizationId: string;
+  role: MemberRole | null;
+  loadingRole: boolean;
 }
 
-export function OverviewDashboard({ organizationId }: OverviewDashboardProps) {
+async function loadAutomationsData(
+  orgId: string,
+  includeApprovalsSummary: boolean,
+  signal: AbortSignal
+) {
+  const [workflowsRes, recentExecsRes, summaryRes] = await Promise.all([
+    backendApi<AutomationWorkflowListResponse>("/automations?skip=0&limit=100", {
+      organizationId: orgId,
+      signal,
+    }),
+    backendApi<AutomationExecutionListResponse>(
+      "/automations/executions?skip=0&limit=5",
+      {
+        organizationId: orgId,
+        signal,
+      }
+    ),
+    includeApprovalsSummary
+      ? fetchExecutionSummary(orgId, signal)
+      : Promise.resolve(null),
+  ]);
+
+  const nameMap: Record<string, string> = {};
+  let activeCount = 0;
+  for (const wf of workflowsRes.items) {
+    nameMap[wf.id] = wf.name;
+    if (wf.is_active) activeCount += 1;
+  }
+
+  return {
+    workflowNames: nameMap,
+    activeWorkflowsCount: activeCount,
+    executionSummary: summaryRes,
+    pendingApprovalsCount: summaryRes ? summaryRes.awaiting_approval : null,
+    executions: recentExecsRes.items,
+  };
+}
+
+export function OverviewDashboard({
+  organizationId,
+  role,
+  loadingRole,
+}: OverviewDashboardProps) {
+  const canViewApprovals = !loadingRole && canViewPendingApprovalBadge(role);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -70,7 +121,11 @@ export function OverviewDashboard({ organizationId }: OverviewDashboardProps) {
   );
 
   // Automations / pending approvals state
-  const [pendingApprovalsCount, setPendingApprovalsCount] = React.useState(0);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = React.useState<number | null>(
+    null
+  );
+  const [executionSummary, setExecutionSummary] =
+    React.useState<AutomationExecutionSummaryResponse | null>(null);
   const [activeWorkflowsCount, setActiveWorkflowsCount] = React.useState(0);
   const [executions, setExecutions] = React.useState<AutomationExecutionResponse[]>([]);
   const [workflowNames, setWorkflowNames] = React.useState<Record<string, string>>({});
@@ -185,66 +240,50 @@ export function OverviewDashboard({ organizationId }: OverviewDashboardProps) {
     []
   );
 
-  const fetchAutomations = React.useCallback(async (orgId: string) => {
-    automationsAbortRef.current?.abort();
-    const controller = new AbortController();
-    automationsAbortRef.current = controller;
-    const reqId = ++automationsReqRef.current;
+  const fetchAutomations = React.useCallback(
+    async (orgId: string, includeApprovalsSummary: boolean) => {
+      automationsAbortRef.current?.abort();
+      const controller = new AbortController();
+      automationsAbortRef.current = controller;
+      const reqId = ++automationsReqRef.current;
 
-    setAutomationsLoading(true);
-    setAutomationsError(null);
-    setAutomationsErrorStatus(null);
+      setAutomationsLoading(true);
+      setAutomationsError(null);
+      setAutomationsErrorStatus(null);
 
-    try {
-      const [workflowsRes, pendingRes, recentExecsRes] = await Promise.all([
-        backendApi<AutomationWorkflowListResponse>("/automations?skip=0&limit=100", {
-          organizationId: orgId,
-          signal: controller.signal,
-        }),
-        backendApi<AutomationExecutionListResponse>(
-          "/automations/executions?status=awaiting_approval&skip=0&limit=5",
-          {
-            organizationId: orgId,
-            signal: controller.signal,
-          }
-        ),
-        backendApi<AutomationExecutionListResponse>(
-          "/automations/executions?skip=0&limit=5",
-          {
-            organizationId: orgId,
-            signal: controller.signal,
-          }
-        ),
-      ]);
+      try {
+        const result = await loadAutomationsData(
+          orgId,
+          includeApprovalsSummary,
+          controller.signal
+        );
 
-      if (controller.signal.aborted || reqId !== automationsReqRef.current) return;
+        if (controller.signal.aborted || reqId !== automationsReqRef.current) return;
 
-      const nameMap: Record<string, string> = {};
-      let activeCount = 0;
-      for (const wf of workflowsRes.items) {
-        nameMap[wf.id] = wf.name;
-        if (wf.is_active) activeCount += 1;
+        setWorkflowNames(result.workflowNames);
+        setActiveWorkflowsCount(result.activeWorkflowsCount);
+        setExecutionSummary(result.executionSummary);
+        setPendingApprovalsCount(result.pendingApprovalsCount);
+        setExecutions(result.executions);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (reqId !== automationsReqRef.current) return;
+        setExecutionSummary(null);
+        setPendingApprovalsCount(null);
+        setAutomationsErrorStatus(err instanceof ApiError ? err.status : null);
+        setAutomationsError(
+          err instanceof ApiError
+            ? err.message
+            : "Unable to load automation activity right now."
+        );
+      } finally {
+        if (reqId === automationsReqRef.current) {
+          setAutomationsLoading(false);
+        }
       }
-
-      setWorkflowNames(nameMap);
-      setActiveWorkflowsCount(activeCount);
-      setPendingApprovalsCount(pendingRes.total);
-      setExecutions(recentExecsRes.items);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      if (reqId !== automationsReqRef.current) return;
-      setAutomationsErrorStatus(err instanceof ApiError ? err.status : null);
-      setAutomationsError(
-        err instanceof ApiError
-          ? err.message
-          : "Unable to load automation activity right now."
-      );
-    } finally {
-      if (reqId === automationsReqRef.current) {
-        setAutomationsLoading(false);
-      }
-    }
-  }, []);
+    },
+    []
+  );
 
   const fetchRecent = React.useCallback(async (orgId: string) => {
     recentAbortRef.current?.abort();
@@ -342,10 +381,14 @@ export function OverviewDashboard({ organizationId }: OverviewDashboardProps) {
 
     setAnalytics(null);
     setSelectedCurrency(null);
-    setPendingApprovalsCount(0);
+    setPendingApprovalsCount(null);
+    setExecutionSummary(null);
     setActiveWorkflowsCount(0);
     setExecutions([]);
     setWorkflowNames({});
+    setAutomationsLoading(true);
+    setAutomationsError(null);
+    setAutomationsErrorStatus(null);
     setRecentLeads([]);
     setRecentProjects([]);
     setInsights(null);
@@ -353,16 +396,55 @@ export function OverviewDashboard({ organizationId }: OverviewDashboardProps) {
     setInsightsErrorStatus(null);
     setInsightsLoading(false);
 
-    void fetchAutomations(organizationId);
     void fetchRecent(organizationId);
 
     return () => {
       analyticsAbortRef.current?.abort();
-      automationsAbortRef.current?.abort();
       recentAbortRef.current?.abort();
       insightsAbortRef.current?.abort();
     };
-  }, [organizationId, fetchAutomations, fetchRecent]);
+  }, [organizationId, fetchRecent]);
+
+  // Fetch automations independently so role verification never resets analytics or recent lists.
+  React.useEffect(() => {
+    automationsAbortRef.current?.abort();
+    const controller = new AbortController();
+    automationsAbortRef.current = controller;
+    const reqId = ++automationsReqRef.current;
+
+    loadAutomationsData(organizationId, canViewApprovals, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted || reqId !== automationsReqRef.current) return;
+        setWorkflowNames(result.workflowNames);
+        setActiveWorkflowsCount(result.activeWorkflowsCount);
+        setExecutionSummary(result.executionSummary);
+        setPendingApprovalsCount(result.pendingApprovalsCount);
+        setExecutions(result.executions);
+        setAutomationsError(null);
+        setAutomationsErrorStatus(null);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (reqId !== automationsReqRef.current) return;
+        setExecutionSummary(null);
+        setPendingApprovalsCount(null);
+        setAutomationsErrorStatus(err instanceof ApiError ? err.status : null);
+        setAutomationsError(
+          err instanceof ApiError
+            ? err.message
+            : "Unable to load automation activity right now."
+        );
+      })
+      .finally(() => {
+        if (reqId === automationsReqRef.current) {
+          setAutomationsLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [organizationId, canViewApprovals]);
 
   // Re-fetch analytics whenever organization or appliedRange changes.
   React.useEffect(() => {
@@ -418,7 +500,7 @@ export function OverviewDashboard({ organizationId }: OverviewDashboardProps) {
   // Refresh re-fetches using the currently applied range without resetting or rewriting the URL.
   const handleRefreshAll = () => {
     void fetchAnalytics(organizationId, appliedRange);
-    void fetchAutomations(organizationId);
+    void fetchAutomations(organizationId, canViewApprovals);
     void fetchRecent(organizationId);
   };
 
@@ -480,6 +562,20 @@ export function OverviewDashboard({ organizationId }: OverviewDashboardProps) {
         loading={analyticsLoading}
       />
 
+      <AttentionPanel
+        analytics={analytics}
+        selectedMetric={selectedMetric}
+        pendingApprovalsCount={pendingApprovalsCount}
+        executionSummary={executionSummary}
+        role={role}
+        loadingRole={loadingRole}
+        loading={analyticsLoading || automationsLoading}
+        hasAnyError={Boolean(analyticsError || automationsError)}
+        onRetry={handleRefreshAll}
+      />
+
+      <QuickActions role={role} loadingRole={loadingRole} />
+
       <div className="grid gap-4 lg:grid-cols-12">
         <div className="lg:col-span-7">
           <FinancialSummaryChart
@@ -496,6 +592,7 @@ export function OverviewDashboard({ organizationId }: OverviewDashboardProps) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <AutomationsActivityCard
+          canViewApprovals={canViewApprovals}
           pendingApprovalsCount={pendingApprovalsCount}
           activeWorkflowsCount={activeWorkflowsCount}
           executions={executions}
@@ -503,7 +600,7 @@ export function OverviewDashboard({ organizationId }: OverviewDashboardProps) {
           loading={automationsLoading}
           error={automationsError}
           errorStatus={automationsErrorStatus}
-          onRetry={() => void fetchAutomations(organizationId)}
+          onRetry={() => void fetchAutomations(organizationId, canViewApprovals)}
         />
         <AiInsightsPanel
           insights={insights}

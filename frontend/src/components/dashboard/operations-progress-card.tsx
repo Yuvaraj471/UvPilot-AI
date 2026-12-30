@@ -1,4 +1,4 @@
-import { EmptyBlock } from "@/components/app/state-blocks";
+import { EmptyBlock, PanelSkeleton } from "@/components/app/state-blocks";
 import type { BusinessAnalyticsResponse } from "@/types/dashboard";
 
 interface OperationsProgressCardProps {
@@ -41,16 +41,7 @@ export function OperationsProgressCard({
   loading,
 }: OperationsProgressCardProps) {
   if (loading && !analytics) {
-    return (
-      <div className="h-[340px] animate-pulse rounded-xl border border-ivory-200 bg-white p-5">
-        <div className="h-4 w-36 rounded bg-ivory-200" />
-        <div className="mt-6 space-y-4">
-          <div className="h-12 rounded-lg bg-ivory-100" />
-          <div className="h-12 rounded-lg bg-ivory-100" />
-          <div className="h-12 rounded-lg bg-ivory-100" />
-        </div>
-      </div>
-    );
+    return <PanelSkeleton lines={8} />;
   }
 
   if (!analytics) return null;

@@ -42,7 +42,7 @@ export function DateRangeToolbar({
         <div
           role="group"
           aria-label="Date range presets"
-          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0"
+          className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center"
         >
           {PRESETS.map((item) => {
             const active = preset === item.id && !hasUnappliedChanges;
@@ -53,7 +53,7 @@ export function DateRangeToolbar({
                 aria-pressed={active}
                 onClick={() => onPresetChange(item.id)}
                 className={cn(
-                  "shrink-0 rounded-lg px-3 py-2 text-xs font-medium transition-colors cursor-pointer",
+                  "inline-flex min-h-[44px] w-full items-center justify-center whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors cursor-pointer motion-reduce:transition-none sm:min-h-0 sm:w-auto",
                   active
                     ? "bg-navy-900 text-ivory-50"
                     : "border border-ivory-200 bg-ivory-50 text-ink-secondary hover:border-ivory-300 hover:text-navy-900"
@@ -115,7 +115,13 @@ export function DateRangeToolbar({
               disabled={refreshing}
               className="h-9 flex-1 justify-center sm:flex-initial"
             >
-              <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+              <RefreshCw
+                aria-hidden="true"
+                className={cn(
+                  "h-3.5 w-3.5 motion-reduce:animate-none",
+                  refreshing && "animate-spin"
+                )}
+              />
               Refresh
             </Button>
           </div>

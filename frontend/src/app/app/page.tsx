@@ -6,14 +6,15 @@ import { UsersRound } from "lucide-react";
 import { CreateOrgCard } from "@/components/app/create-org-card";
 import { useSession } from "@/components/app/session-context";
 import {
+  DashboardSkeleton,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
   RoleBadge,
 } from "@/components/app/state-blocks";
 import { OverviewDashboard } from "@/components/dashboard/overview-dashboard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default function AppHomePage() {
   const {
@@ -33,53 +34,51 @@ export default function AppHomePage() {
   } = useSession();
 
   if (loadingOrgs) {
-    return <LoadingBlock label="Loading your workspace..." />;
+    return <DashboardSkeleton />;
   }
+
+  const roleIndicator =
+    loadingRole || switchingOrg ? (
+      <Badge variant="default" className="text-[11px]">
+        Updating workspace...
+      </Badge>
+    ) : roleError ? (
+      <button
+        type="button"
+        onClick={retryRoleVerification}
+        className="text-xs font-medium text-status-crimson underline underline-offset-4 cursor-pointer"
+      >
+        {roleErrorStatus === 403 ? "Access denied" : "Retry role check"}
+      </button>
+    ) : (
+      <RoleBadge role={activeRole} />
+    );
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <p className="text-xs font-medium text-ink-muted">Business Overview</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-navy-900 sm:text-[28px]">
-            {activeOrg ? activeOrg.name : "Welcome to UvPilot-AI"}
-          </h1>
-          <p className="mt-1 text-sm text-ink-secondary">
-            Signed in as{" "}
-            <strong className="font-medium text-navy-900">{user.email}</strong>
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {loadingRole || switchingOrg ? (
-            <Badge variant="default" className="text-[11px]">
-              Updating workspace...
-            </Badge>
-          ) : roleError ? (
-            <button
-              type="button"
-              onClick={retryRoleVerification}
-              className="text-xs font-medium text-status-crimson underline underline-offset-4 cursor-pointer"
-            >
-              {roleErrorStatus === 403 ? "Access denied" : "Retry role check"}
-            </button>
-          ) : (
-            <RoleBadge role={activeRole} />
-          )}
-
-          {activeOrg && (
-            <Button variant="outline" size="sm" asChild>
+      <PageHeader
+        eyebrow="Business Overview"
+        title={activeOrg ? activeOrg.name : "Welcome to UvPilot-AI"}
+        description={
+          activeOrg
+            ? `Live operations summary, items requiring attention, and recent activity for ${user.email}.`
+            : `Signed in as ${user.email}. Create an organization to begin.`
+        }
+        badge={roleIndicator}
+        actions={
+          activeOrg ? (
+            <Button variant="outline" size="sm" asChild className="min-h-10 sm:min-h-9">
               <Link href="/app/settings/team">
-                <UsersRound className="h-3.5 w-3.5" />
-                Team
+                <UsersRound className="h-3.5 w-3.5" aria-hidden="true" />
+                Team & Settings
               </Link>
             </Button>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
 
-      {error && (
-        errorStatus === 403 ? (
+      {error &&
+        (errorStatus === 403 ? (
           <ForbiddenBlock message={error} />
         ) : (
           <ErrorBlock
@@ -87,15 +86,18 @@ export default function AppHomePage() {
             message={error}
             onRetry={() => void refreshOrganizations()}
           />
-        )
-      )}
+        ))}
 
       {/* Only show onboarding when loading succeeded with genuinely zero organizations. */}
       {!error && organizations.length === 0 ? (
         <CreateOrgCard />
       ) : activeOrg ? (
-        <React.Suspense fallback={<LoadingBlock label="Loading dashboard..." />}>
-          <OverviewDashboard organizationId={activeOrg.id} />
+        <React.Suspense fallback={<DashboardSkeleton />}>
+          <OverviewDashboard
+            organizationId={activeOrg.id}
+            role={activeRole}
+            loadingRole={loadingRole}
+          />
         </React.Suspense>
       ) : null}
     </div>
