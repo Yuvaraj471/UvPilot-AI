@@ -103,7 +103,19 @@ export function FinanceTab() {
                   color: "#FBF8F3",
                   fontSize: "12px",
                 }}
-                formatter={(value: number) => [formatINR(value), ""]}
+                formatter={(value) => {
+                  if (typeof value === "number" && Number.isFinite(value)) {
+                    return [formatINR(value), ""];
+                  }
+                  if (typeof value === "string" && value.trim() !== "") {
+                    const parsed = Number(value);
+                    if (Number.isFinite(parsed)) {
+                      return [formatINR(parsed), ""];
+                    }
+                    return [value, ""];
+                  }
+                  return ["—", ""];
+                }}
               />
               <Bar dataKey="invoiced" name="Invoiced" fill="#DCD2C0" radius={[4, 4, 0, 0]} />
               <Bar dataKey="collected" name="Collected" fill="#102038" radius={[4, 4, 0, 0]} />
