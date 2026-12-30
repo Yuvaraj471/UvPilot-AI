@@ -6,9 +6,11 @@ import { useSession } from "@/components/app/session-context";
 import {
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  PageHeaderSkeleton,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { CrmWorkspace } from "@/components/crm/crm-workspace";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default function CrmPage() {
   const {
@@ -22,22 +24,25 @@ export default function CrmPage() {
   } = useSession();
 
   if (loadingOrgs) {
-    return <LoadingBlock label="Loading CRM..." />;
+    return (
+      <div className="space-y-6">
+        <PageHeaderSkeleton />
+        <TableSkeleton rows={6} columns={5} />
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
-      <div className="min-w-0">
-        <p className="text-xs font-medium text-ink-muted">CRM</p>
-        <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight text-navy-900 sm:text-[28px]">
-          Clients & Leads
-        </h1>
-        <p className="mt-1 break-words text-sm text-ink-secondary">
-          {activeOrg
-            ? `Manage customer enquiries and accounts for ${activeOrg.name}.`
-            : "Manage potential and established customers in one place."}
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="CRM"
+        title="Clients & Leads"
+        description={
+          activeOrg
+            ? `Manage customer enquiries, lead qualification, and established accounts for ${activeOrg.name}.`
+            : "Manage potential and established customers in one place."
+        }
+      />
 
       {error &&
         (errorStatus === 403 ? (
@@ -53,7 +58,7 @@ export default function CrmPage() {
       {!error && organizations.length === 0 ? (
         <CreateOrgCard />
       ) : activeOrg ? (
-        <React.Suspense fallback={<LoadingBlock label="Loading records..." />}>
+        <React.Suspense fallback={<TableSkeleton rows={6} columns={5} />}>
           <CrmWorkspace organizationId={activeOrg.id} role={activeRole} />
         </React.Suspense>
       ) : null}

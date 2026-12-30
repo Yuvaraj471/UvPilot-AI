@@ -8,6 +8,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Pencil,
+  Sparkles,
   Trash2,
   UserCheck,
 } from "lucide-react";
@@ -15,12 +16,19 @@ import { useSession } from "@/components/app/session-context";
 import {
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  PageHeaderSkeleton,
+  PanelSkeleton,
 } from "@/components/app/state-blocks";
 import { ConfirmDialog, LeadStatusBadge } from "@/components/crm/crm-badges";
 import { LeadFormSheet } from "@/components/crm/lead-form-sheet";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 import { ApiError, backendApi } from "@/lib/api-client";
+import {
+  buildLeadQualificationLinks,
+  getCrmPermissions,
+} from "@/lib/crm-helpers";
 import { formatDateTime } from "@/lib/date-ranges";
 import type { TeamMemberListResponse, TeamMemberResponse } from "@/types/api";
 import type { ClientResponse, LeadResponse } from "@/types/crm";
@@ -31,9 +39,9 @@ export default function LeadDetailPage() {
   const leadId = params.leadId;
 
   const { activeOrg, activeRole, loadingOrgs } = useSession();
-  const canModify =
-    activeRole === "owner" || activeRole === "admin" || activeRole === "manager";
-  const canDelete = activeRole === "owner" || activeRole === "admin";
+  const { toast } = useToast();
+  const { canModify, canDelete, canQualifyWithAi } = getCrmPermissions(activeRole);
+  const aiLinks = buildLeadQualificationLinks(canQualifyWithAi);
 
   const [lead, setLead] = React.useState<LeadResponse | null>(null);
   const [members, setMembers] = React.useState<TeamMemberResponse[]>([]);
@@ -89,7 +97,7 @@ export default function LeadDetailPage() {
     } finally {
       if (reqId === reqRef.current) setLoading(false);
     }
-  }, [leadId]);
+  }, [leadId, setLead]);
 
   React.useEffect(() => {
     setEditOpen(false);
@@ -127,6 +135,11 @@ export default function LeadDetailPage() {
           : prev
       );
       setFeedback(`Lead converted to customer "${createdClient.name}".`);
+      toast({
+        variant: "success",
+        title: "Lead converted",
+        description: `Created customer "${createdClient.name}".`,
+      });
     } catch (err) {
       setConvertError(
         err instanceof ApiError ? err.message : "Could not convert lead right now."
@@ -146,6 +159,11 @@ export default function LeadDetailPage() {
         organizationId: activeOrg.id,
       });
       setDeleteOpen(false);
+      toast({
+        variant: "success",
+        title: "Lead deleted",
+        description: lead.name,
+      });
       router.replace("/app/crm?tab=leads");
     } catch (err) {
       setDeleteError(
@@ -157,7 +175,19 @@ export default function LeadDetailPage() {
   };
 
   if (loadingOrgs || (activeOrg && loading)) {
-    return <LoadingBlock label="Loading lead details..." />;
+    return (
+      <div className="space-y-6">
+        <PageHeaderSkeleton />
+        <div className="grid gap-4 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <PanelSkeleton lines={6} />
+          </div>
+          <div className="lg:col-span-5">
+            <PanelSkeleton lines={4} />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (!activeOrg) {
@@ -199,13 +229,22 @@ export default function LeadDetailPage() {
   return (
     <div className="space-y-6">
       <div className="space-y-3">
-        <Link
-          href="/app/crm?tab=leads"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-navy-900"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Leads
-        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Breadcrumbs
+            items={[
+              { label: "CRM", href: "/app/crm" },
+              { label: "Leads", href: "/app/crm?tab=leads" },
+              { label: lead.name },
+            ]}
+          />
+          <Link
+            href="/app/crm?tab=leads"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-navy-900"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Back to Leads
+          </Link>
+        </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1">
@@ -371,11 +410,53 @@ export default function LeadDetailPage() {
             </dl>
           </div>
 
-          <div className="min-w-0 rounded-xl border border-ivory-200 bg-ivory-50/80 p-4 text-xs leading-relaxed text-ink-muted">
-            <p className="font-medium text-navy-900">AI Lead Qualification</p>
-            <p className="mt-1">
-              Automated enquiry scoring is not yet connected to a backend API endpoint.
-            </p>
+          <div className="min-w-0 rounded-xl border border-ivory-200 bg-white p-4 sm:p-5">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent-orange-border bg-accent-orange-soft text-accent-orange">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+              <h2 className="text-sm font-semibold text-navy-900">
+                AI Lead Qualification
+              </h2>
+            </div>
+
+            {aiLinks.length > 0 ? (
+              <div className="mt-3 space-y-2.5">
+                <p className="text-xs leading-relaxed text-ink-secondary">
+                  Run an advisory Lead Agent assessment or configure an
+                  approval-gated <code className="font-mono text-[11px]">qualify_lead_ai</code>{" "}
+                  workflow. Automated qualification uses structured fields only
+                  and excludes free-text notes and direct PII.
+                </p>
+                <div className="space-y-2">
+                  {aiLinks.map((item) => (
+                    <Link
+                      key={item.id}
+                      href={item.href}
+                      className="group flex min-h-11 items-center justify-between gap-3 rounded-lg border border-ivory-200 bg-ivory-50/60 px-3 py-2.5 transition-colors hover:border-navy-600/35 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-orange"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-navy-900">
+                          {item.label}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-ink-muted">
+                          {item.description}
+                        </p>
+                      </div>
+                      <ArrowRight
+                        aria-hidden="true"
+                        className="h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-accent-orange motion-reduce:transform-none"
+                      />
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="mt-2.5 text-xs leading-relaxed text-ink-muted">
+                Advisory AI lead qualification requires an owner, admin, or
+                manager role in this organization.
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -389,6 +470,11 @@ export default function LeadDetailPage() {
         onSaved={(updated) => {
           setLead(updated);
           setFeedback("Lead details updated.");
+          toast({
+            variant: "success",
+            title: "Lead updated",
+            description: updated.name,
+          });
         }}
       />
 

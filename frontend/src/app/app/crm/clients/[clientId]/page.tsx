@@ -3,20 +3,48 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, CheckCircle2, Pencil, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  FolderKanban,
+  Landmark,
+  Pencil,
+  Trash2,
+} from "lucide-react";
 import { useSession } from "@/components/app/session-context";
 import {
+  EmptyBlock,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  PageHeaderSkeleton,
+  PanelSkeleton,
 } from "@/components/app/state-blocks";
 import { ClientFormSheet } from "@/components/crm/client-form-sheet";
 import { ConfirmDialog } from "@/components/crm/crm-badges";
+import { Badge } from "@/components/ui/badge";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
 import { ApiError, backendApi } from "@/lib/api-client";
-import { formatDateTime } from "@/lib/date-ranges";
+import { getCrmPermissions } from "@/lib/crm-helpers";
+import { formatMoney } from "@/lib/currency";
+import { formatDateTime, formatShortDate } from "@/lib/date-ranges";
 import type { TeamMemberListResponse, TeamMemberResponse } from "@/types/api";
 import type { ClientResponse } from "@/types/crm";
+import type { InvoiceListResponse, InvoiceResponse, InvoiceStatus } from "@/types/finance";
+
+const INVOICE_BADGE_VARIANT: Record<
+  InvoiceStatus,
+  "default" | "navySoft" | "amber" | "sage" | "crimson"
+> = {
+  draft: "default",
+  sent: "navySoft",
+  partially_paid: "amber",
+  paid: "sage",
+  cancelled: "crimson",
+};
 
 export default function ClientDetailPage() {
   const params = useParams<{ clientId: string }>();
@@ -24,12 +52,15 @@ export default function ClientDetailPage() {
   const clientId = params.clientId;
 
   const { activeOrg, activeRole, loadingOrgs } = useSession();
-  const canModify =
-    activeRole === "owner" || activeRole === "admin" || activeRole === "manager";
-  const canDelete = activeRole === "owner" || activeRole === "admin";
+  const { toast } = useToast();
+  const { canModify, canDelete } = getCrmPermissions(activeRole);
 
   const [client, setClient] = React.useState<ClientResponse | null>(null);
   const [members, setMembers] = React.useState<TeamMemberResponse[]>([]);
+  const [invoices, setInvoices] = React.useState<InvoiceResponse[]>([]);
+  const [invoicesTotal, setInvoicesTotal] = React.useState(0);
+  const [invoicesError, setInvoicesError] = React.useState<string | null>(null);
+  const [invoicesLoading, setInvoicesLoading] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [errorStatus, setErrorStatus] = React.useState<number | null>(null);
@@ -50,12 +81,16 @@ export default function ClientDetailPage() {
     const reqId = ++reqRef.current;
 
     setClient(null);
+    setInvoices([]);
+    setInvoicesTotal(0);
+    setInvoicesError(null);
+    setInvoicesLoading(true);
     setLoading(true);
     setError(null);
     setErrorStatus(null);
 
     try {
-      const [clientRes, membersRes] = await Promise.all([
+      const [clientRes, membersRes, invoicesRes] = await Promise.all([
         backendApi<ClientResponse>(`/clients/${clientId}`, {
           organizationId: orgId,
           signal: controller.signal,
@@ -64,11 +99,29 @@ export default function ClientDetailPage() {
           organizationId: orgId,
           signal: controller.signal,
         }).catch(() => ({ members: [], total: 0 })),
+        backendApi<InvoiceListResponse>(
+          `/invoices?client_id=${encodeURIComponent(clientId)}&skip=0&limit=5`,
+          {
+            organizationId: orgId,
+            signal: controller.signal,
+          }
+        ).catch((err) => {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          return { __error: err instanceof ApiError ? err.message : "Could not load linked invoices." };
+        }),
       ]);
 
       if (controller.signal.aborted || reqId !== reqRef.current) return;
       setClient(clientRes);
       setMembers(membersRes.members);
+      if ("__error" in invoicesRes) {
+        setInvoicesError(invoicesRes.__error);
+        setInvoices([]);
+        setInvoicesTotal(0);
+      } else {
+        setInvoices(invoicesRes.items);
+        setInvoicesTotal(invoicesRes.total);
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       if (reqId !== reqRef.current) return;
@@ -77,7 +130,10 @@ export default function ClientDetailPage() {
         err instanceof ApiError ? err.message : "Unable to load customer details."
       );
     } finally {
-      if (reqId === reqRef.current) setLoading(false);
+      if (reqId === reqRef.current) {
+        setLoading(false);
+        setInvoicesLoading(false);
+      }
     }
   }, [clientId]);
 
@@ -106,6 +162,11 @@ export default function ClientDetailPage() {
         organizationId: activeOrg.id,
       });
       setDeleteOpen(false);
+      toast({
+        variant: "success",
+        title: "Customer deleted",
+        description: client.name,
+      });
       router.replace("/app/crm?tab=clients");
     } catch (err) {
       setDeleteError(
@@ -119,7 +180,19 @@ export default function ClientDetailPage() {
   };
 
   if (loadingOrgs || (activeOrg && loading)) {
-    return <LoadingBlock label="Loading customer details..." />;
+    return (
+      <div className="space-y-6">
+        <PageHeaderSkeleton />
+        <div className="grid gap-4 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <PanelSkeleton lines={6} />
+          </div>
+          <div className="lg:col-span-5">
+            <PanelSkeleton lines={4} />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (!activeOrg) {
@@ -163,13 +236,22 @@ export default function ClientDetailPage() {
   return (
     <div className="space-y-6">
       <div className="space-y-3">
-        <Link
-          href="/app/crm?tab=clients"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-navy-900"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Customers
-        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Breadcrumbs
+            items={[
+              { label: "CRM", href: "/app/crm" },
+              { label: "Customers", href: "/app/crm?tab=clients" },
+              { label: client.name },
+            ]}
+          />
+          <Link
+            href="/app/crm?tab=clients"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-navy-900"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Back to Customers
+          </Link>
+        </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1">
@@ -269,7 +351,7 @@ export default function ClientDetailPage() {
           </div>
         </div>
 
-        <div className="min-w-0 lg:col-span-5">
+        <div className="min-w-0 space-y-4 lg:col-span-5">
           <div className="min-w-0 rounded-xl border border-ivory-200 bg-white p-4 sm:p-5">
             <h2 className="text-sm font-semibold text-navy-900">Record Information</h2>
             <dl className="mt-4 space-y-3 text-xs">
@@ -287,6 +369,109 @@ export default function ClientDetailPage() {
               </div>
             </dl>
           </div>
+
+          {/* Linked Invoices (real GET /invoices?client_id= relationship) */}
+          <section
+            aria-labelledby="client-invoices-heading"
+            className="min-w-0 rounded-xl border border-ivory-200 bg-white p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Landmark className="h-4 w-4 text-accent-orange" aria-hidden="true" />
+                <h2
+                  id="client-invoices-heading"
+                  className="text-sm font-semibold text-navy-900"
+                >
+                  Invoices
+                </h2>
+                {!invoicesLoading && !invoicesError && (
+                  <span className="text-[11px] text-ink-muted tabular-nums">
+                    ({invoicesTotal})
+                  </span>
+                )}
+              </div>
+              <Link
+                href="/app/finance"
+                className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary hover:text-navy-900"
+              >
+                Finance
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </Link>
+            </div>
+
+            {invoicesLoading ? (
+              <div className="mt-3 space-y-2">
+                <Skeleton className="h-11 rounded-lg" />
+                <Skeleton className="h-11 rounded-lg" />
+              </div>
+            ) : invoicesError ? (
+              <div className="mt-3">
+                <ErrorBlock
+                  title="Invoices unavailable"
+                  message={invoicesError}
+                  onRetry={() => void loadClient(activeOrg.id)}
+                />
+              </div>
+            ) : invoices.length === 0 ? (
+              <div className="mt-3">
+                <EmptyBlock
+                  title="No invoices yet"
+                  description="Invoices linked to this customer will appear here."
+                />
+              </div>
+            ) : (
+              <ul className="mt-3 divide-y divide-ivory-200/70 overflow-hidden rounded-lg border border-ivory-200">
+                {invoices.map((inv) => (
+                  <li key={inv.id}>
+                    <Link
+                      href={`/app/finance/invoices/${inv.id}`}
+                      className="flex min-h-11 items-center justify-between gap-2 px-3 py-2.5 text-xs transition-colors hover:bg-ivory-50/70"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-mono font-medium text-navy-900">
+                          {inv.invoice_number}
+                        </p>
+                        <p className="text-[11px] text-ink-muted">
+                          Due {formatShortDate(inv.due_date)}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <span className="font-semibold text-navy-900 tabular-nums">
+                          {formatMoney(inv.total_amount, inv.currency)}
+                        </span>
+                        <Badge
+                          variant={INVOICE_BADGE_VARIANT[inv.status]}
+                          className="text-[10px] capitalize"
+                        >
+                          {inv.status.replace("_", " ")}
+                        </Badge>
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Projects shortcut (API does not yet filter projects by client_id) */}
+          <Link
+            href="/app/projects"
+            className="group flex min-h-11 items-center justify-between gap-3 rounded-xl border border-ivory-200 bg-ivory-50/70 px-4 py-3 text-xs transition-colors hover:border-navy-600/35 hover:bg-white"
+          >
+            <div className="flex items-center gap-2.5">
+              <FolderKanban className="h-4 w-4 text-navy-900" aria-hidden="true" />
+              <div>
+                <p className="font-semibold text-navy-900">Browse Projects</p>
+                <p className="text-[11px] text-ink-muted">
+                  View organization projects and tasks
+                </p>
+              </div>
+            </div>
+            <ArrowRight
+              aria-hidden="true"
+              className="h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-accent-orange motion-reduce:transform-none"
+            />
+          </Link>
         </div>
       </div>
 
@@ -299,6 +484,11 @@ export default function ClientDetailPage() {
         onSaved={(updated) => {
           setClient(updated);
           setFeedback("Customer details updated.");
+          toast({
+            variant: "success",
+            title: "Customer updated",
+            description: updated.name,
+          });
         }}
       />
 

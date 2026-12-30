@@ -19,10 +19,21 @@ import {
   EmptyBlock,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  StatCardSkeleton,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { StatCard } from "@/components/ui/stat-card";
+import { useToast } from "@/components/ui/toast";
 import { ApiError, backendApi } from "@/lib/api-client";
+import {
+  buildCrmListParams,
+  getCrmPermissions,
+  parseCrmPage,
+  parseCrmTab,
+  parseLeadStatus,
+} from "@/lib/crm-helpers";
 import { formatShortDate } from "@/lib/date-ranges";
 import type { MemberRole, TeamMemberListResponse, TeamMemberResponse } from "@/types/api";
 import {
@@ -45,22 +56,6 @@ const STATUS_FILTER_LABELS: Record<LeadStatus, string> = {
   converted: "Converted",
 };
 
-function parseTab(raw: string | null): "leads" | "clients" {
-  return raw === "clients" ? "clients" : "leads";
-}
-
-function parseStatus(raw: string | null): LeadStatus | "" {
-  if (raw && (LEAD_ALL_STATUSES as readonly string[]).includes(raw)) {
-    return raw as LeadStatus;
-  }
-  return "";
-}
-
-function parsePage(raw: string | null): number {
-  const n = Number.parseInt(raw ?? "1", 10);
-  return Number.isFinite(n) && n >= 1 ? n : 1;
-}
-
 interface CrmWorkspaceProps {
   organizationId: string;
   role: MemberRole | null;
@@ -70,14 +65,15 @@ export function CrmWorkspace({ organizationId, role }: CrmWorkspaceProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { toast } = useToast();
 
-  const canModify = role === "owner" || role === "admin" || role === "manager";
+  const { canModify } = getCrmPermissions(role);
 
   // URL is the source of truth for tab, search, status filter, and page.
-  const tab = parseTab(searchParams.get("tab"));
+  const tab = parseCrmTab(searchParams.get("tab"));
   const appliedSearch = searchParams.get("search") ?? "";
-  const statusFilter = parseStatus(searchParams.get("status"));
-  const page = parsePage(searchParams.get("page"));
+  const statusFilter = parseLeadStatus(searchParams.get("status"));
+  const page = parseCrmPage(searchParams.get("page"));
 
   const [searchInput, setSearchInput] = React.useState(appliedSearch);
   React.useEffect(() => {
@@ -174,15 +170,15 @@ export function CrmWorkspace({ organizationId, role }: CrmWorkspaceProps) {
       setLeadsErrorStatus(null);
 
       try {
-        const params = new URLSearchParams({
-          skip: String((opts.page - 1) * PAGE_SIZE),
-          limit: String(PAGE_SIZE),
+        const query = buildCrmListParams({
+          page: opts.page,
+          pageSize: PAGE_SIZE,
+          search: opts.search,
+          status: opts.status,
         });
-        if (opts.search.trim()) params.set("search", opts.search.trim());
-        if (opts.status) params.set("status", opts.status);
 
         const res = await backendApi<LeadListResponse>(
-          `/leads?${params.toString()}`,
+          `/leads?${query}`,
           { organizationId: orgId, signal: controller.signal }
         );
         if (controller.signal.aborted || reqId !== leadsReqRef.current) return;
@@ -217,14 +213,14 @@ export function CrmWorkspace({ organizationId, role }: CrmWorkspaceProps) {
       setClientsErrorStatus(null);
 
       try {
-        const params = new URLSearchParams({
-          skip: String((opts.page - 1) * PAGE_SIZE),
-          limit: String(PAGE_SIZE),
+        const query = buildCrmListParams({
+          page: opts.page,
+          pageSize: PAGE_SIZE,
+          search: opts.search,
         });
-        if (opts.search.trim()) params.set("search", opts.search.trim());
 
         const res = await backendApi<ClientListResponse>(
-          `/clients?${params.toString()}`,
+          `/clients?${query}`,
           { organizationId: orgId, signal: controller.signal }
         );
         if (controller.signal.aborted || reqId !== clientsReqRef.current) return;
@@ -396,19 +392,80 @@ export function CrmWorkspace({ organizationId, role }: CrmWorkspaceProps) {
         </div>
       )}
 
+      {/* Honest Summary Strip (real backend totals only) */}
+      {isLoading &&
+      (tab === "leads" ? leadsTotal === 0 && !leadsError : clientsTotal === 0 && !clientsError) ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <StatCardSkeleton />
+          <StatCardSkeleton />
+          <StatCardSkeleton />
+        </div>
+      ) : (
+        !(tab === "leads" ? leadsError : clientsError) && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <StatCard
+              label={
+                tab === "leads"
+                  ? hasFilters
+                    ? "Matching Leads"
+                    : "Total Leads"
+                  : hasFilters
+                    ? "Matching Customers"
+                    : "Total Customers"
+              }
+              value={tab === "leads" ? leadsTotal : clientsTotal}
+              hint={
+                hasFilters
+                  ? "Total matching records across all pages"
+                  : "All records in this organization"
+              }
+              icon={tab === "leads" ? Users : UserCheck}
+              tone="default"
+            />
+            <StatCard
+              label="Showing on Page"
+              value={tab === "leads" ? leads.length : clients.length}
+              hint={`Page ${page} · ${PAGE_SIZE} per page`}
+              tone="default"
+            />
+            <StatCard
+              label="Active Filter"
+              value={
+                tab === "leads" && statusFilter
+                  ? STATUS_FILTER_LABELS[statusFilter]
+                  : appliedSearch.trim()
+                    ? "Search"
+                    : "None"
+              }
+              hint={
+                appliedSearch.trim()
+                  ? `Query: "${appliedSearch.trim()}"`
+                  : tab === "leads"
+                    ? "Filter by server-side status or search"
+                    : "Filter by name, email, or company"
+              }
+              tone={hasFilters ? "accent" : "sage"}
+            />
+          </div>
+        )
+      )}
+
       {/* Search & Status Filter Toolbar */}
       <div className="space-y-3 rounded-xl border border-ivory-200 bg-white p-3 sm:p-3.5">
         <form onSubmit={handleSearchSubmit} className="flex flex-col gap-2 sm:flex-row">
           <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-            <input
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
+            />
+            <Input
               type="search"
               aria-label={`Search ${tab === "leads" ? "leads" : "customers"}`}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={`Search by name, email, or company...`}
+              placeholder="Search by name, email, or company..."
               maxLength={150}
-              className="h-10 w-full min-w-0 rounded-lg border border-ivory-300 bg-ivory-50/40 pr-3 pl-9 text-sm text-navy-900 placeholder:text-ink-muted/70 focus:border-navy-900 focus:bg-white"
+              className="h-11 bg-ivory-50/40 pl-9 focus:bg-white sm:h-10"
             />
           </div>
           <div className="flex w-full items-center gap-2 sm:w-auto">
@@ -488,7 +545,7 @@ export function CrmWorkspace({ organizationId, role }: CrmWorkspaceProps) {
             ))}
 
           {leadsLoading ? (
-            <LoadingBlock label="Loading leads..." />
+            <TableSkeleton rows={6} columns={5} />
           ) : leadsError ? null : leads.length === 0 ? (
             <EmptyBlock
               title={
@@ -650,7 +707,7 @@ export function CrmWorkspace({ organizationId, role }: CrmWorkspaceProps) {
             ))}
 
           {clientsLoading ? (
-            <LoadingBlock label="Loading customers..." />
+            <TableSkeleton rows={6} columns={5} />
           ) : clientsError ? null : clients.length === 0 ? (
             <EmptyBlock
               title={
@@ -792,6 +849,11 @@ export function CrmWorkspace({ organizationId, role }: CrmWorkspaceProps) {
         members={members}
         onSaved={(created) => {
           setFeedback(`Lead "${created.name}" created.`);
+          toast({
+            variant: "success",
+            title: "Lead created",
+            description: created.name,
+          });
           if (tab === "leads") {
             void fetchLeads(organizationId, {
               search: appliedSearch,
@@ -809,6 +871,11 @@ export function CrmWorkspace({ organizationId, role }: CrmWorkspaceProps) {
         members={members}
         onSaved={(created) => {
           setFeedback(`Customer "${created.name}" created.`);
+          toast({
+            variant: "success",
+            title: "Customer created",
+            description: created.name,
+          });
           if (tab === "clients") {
             void fetchClients(organizationId, { search: appliedSearch, page });
           }
