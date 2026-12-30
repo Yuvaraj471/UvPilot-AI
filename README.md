@@ -168,7 +168,7 @@ flowchart TD
 ```
 
 ### Key Architectural Layers
-- **Frontend (`frontend/`):** Next.js 15 App Router with React 19, strict TypeScript, Tailwind CSS v4, Radix UI primitives, Recharts, and Lucide icons. Authenticated requests flow through same-origin BFF routes (`/api/backend/[...path]`) that attach the `HttpOnly` JWT and `X-Organization-ID` header without exposing tokens to `localStorage` or `sessionStorage`.
+- **Frontend (`frontend/`):** Next.js 16.5.3 App Router with React 19, strict TypeScript, Tailwind CSS v4, Radix UI primitives, Recharts, and Lucide icons. Authenticated requests flow through same-origin BFF routes (`/api/backend/[...path]`) that attach the `HttpOnly` JWT and `X-Organization-ID` header without exposing tokens to `localStorage` or `sessionStorage`.
 - **Backend (`app/`):** FastAPI modular routers (`app/api/v1/`), service layer (`app/services/`), SQLAlchemy 2 ORM models (`app/models/`), Pydantic v2 schemas (`app/schemas/`), Alembic migrations (`alembic/`), APScheduler (`app/core/scheduler.py`), and AI modules (`app/agents/`, `app/graph/`).
 
 ---

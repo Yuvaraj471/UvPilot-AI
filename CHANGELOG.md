@@ -6,7 +6,28 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 
 ## [Unreleased]
 
-Future changes after `v0.1.0-rc1` will be recorded here.
+Changes below reflect the **unreleased working-tree frontend modernization** completed after the `v0.1.0-rc1` baseline (`M17.4`–`M17.13.4`). These changes are **not** included in the `v0.1.0-rc1` tag.
+
+### Changed
+
+- **Shared Design System & Responsive Application Shell:** Unified workspace framing with reusable UI primitives (`PageHeader`, `Breadcrumbs`, `StatCard`, `Input`, `Select`, `Textarea`, `FormField`, `ConfirmDialog`, `Pagination`, `Skeleton`, `JsonViewer`, and `ToastProvider`), grouped sidebar navigation, contextual header, RBAC-gated approval badge, and `#main-content` skip link.
+- **Dashboard, CRM, Projects & Tasks:** Enhanced overview KPIs, attention panels, quick actions, and date-range toolbar; upgraded CRM leads/clients workspaces and client linked-invoice visibility; upgraded projects/tasks workspaces, completion progress bars, and live AI agent links.
+- **AI Agents & Usage Visibility:** Added organization-scoped `AiUsageCard` inside `/app/insights?tab=agents` (RBAC-gated to `owner`/`admin`/`manager`) alongside the 5-agent directory and interactive runner experience.
+- **Automation Workflows & Approvals:** Upgraded workflow/execution directories, execution detail views, approval queue presentation, JSON payload inspection (`JsonViewer`), and consistent status/readiness visibility.
+- **Finance & Analytics:** Upgraded Finance workspace tabs (Invoices, Expenses, Payments) with multi-currency-safe page-scoped `StatCard` summaries, derived invoice remaining-balance cards (flagging overpaid/invalid values), print-clean invoice detail styling, accessible Recharts `role="img"` summary labels, and explicit source provenance labels (`Backend-reported analytics`, derived calculations, AI-generated recommendations).
+- **Organization, Team & Account Settings:** Upgraded `/app/settings/team` with keyboard-accessible `Team`, `Organization`, and read-only `Account` tabs, member summary stats, organization ID copy feedback, and honest API capability status disclosures (no unsupported profile/password/session/2FA/deletion forms).
+- **Loading, Error & Not-Found Boundaries:** Added consistent skeleton states, branded `not-found.tsx` (`44px` mobile recovery buttons), `error.tsx`, `global-error.tsx`, and `/app/loading.tsx` boundaries.
+- **Responsive & Accessibility Hardening:** Improved mobile touch targets (`>= 44px` on primary controls, `Sheet`/`ConfirmDialog` close buttons, and 404 actions), fixed `390px` dashboard date-range preset clipping using a 2-column mobile grid with preserved desktop horizontal layout, improved `/login` keyboard Tab order (`Work email` → `Password` → `Forgot password?` → `Sign in`), extended global `prefers-reduced-motion` handling, added `role="region"` on toast notifications, and resolved all `react-hooks/refs` (`66`) and `react-hooks/preserve-manual-memoization` (`4`) React Compiler warnings.
+- **BFF-Based Integration & Role-Aware Interfaces:** Preserved strict same-origin BFF proxying, `HttpOnly` cookies, zero browser-storage persistence, fail-closed `roleReady` permission guards, `AbortController` cancellation, and stale-response sequence protection across all workspaces.
+
+### Validation (Current Unreleased Working Tree — M17.13.4)
+
+- **TypeScript (`npm run typecheck`):** PASS (`0` errors)
+- **ESLint (`npm run lint`):** `0` errors, `84` warnings (`react-hooks/set-state-in-effect`)
+- **Node tests (`node --test src/lib/__tests__/*.test.mjs`):** `117 passed, 0 failed, 0 skipped` (`54` suites)
+- **Production build (`npm run build`):** PASS (`19/19` static pages)
+
+*(These metrics apply to the unreleased working tree only; historical `v0.1.0-rc1` metrics remain unchanged below.)*
 
 ## [0.1.0-rc1] - 2026-12-30
 
