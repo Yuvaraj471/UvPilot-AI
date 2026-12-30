@@ -243,9 +243,11 @@ export function AutomationsWorkspace({
   const awaitingOrgUrlCleanup =
     syncedOrgId !== organizationId && hasStaleOrgUrlParams;
 
-  orgIdRef.current = organizationId;
-  canManageRef.current = canManage;
-  deactivatingIdRef.current = deactivatingWorkflow?.id ?? null;
+  React.useEffect(() => {
+    orgIdRef.current = organizationId;
+    canManageRef.current = canManage;
+    deactivatingIdRef.current = deactivatingWorkflow?.id ?? null;
+  });
 
   // Reset immediately when organization changes
   React.useEffect(() => {

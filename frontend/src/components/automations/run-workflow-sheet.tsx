@@ -67,9 +67,11 @@ export function RunWorkflowSheet({
   const canManageRef = React.useRef(canManage);
   const mutationSeqRef = React.useRef(0);
 
-  orgIdRef.current = organizationId;
-  lockedWorkflowIdRef.current = lockedWorkflow?.id ?? null;
-  canManageRef.current = canManage;
+  React.useEffect(() => {
+    orgIdRef.current = organizationId;
+    lockedWorkflowIdRef.current = lockedWorkflow?.id ?? null;
+    canManageRef.current = canManage;
+  });
 
   React.useEffect(() => {
     return () => {

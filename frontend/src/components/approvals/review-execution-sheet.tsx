@@ -102,8 +102,10 @@ export function ReviewExecutionSheet({
   const lastKeyRef = React.useRef<string | null>(null);
   const lastRefreshSignalRef = React.useRef(refreshSignal);
 
-  orgIdRef.current = organizationId;
-  execIdRef.current = execution?.id ?? null;
+  React.useEffect(() => {
+    orgIdRef.current = organizationId;
+    execIdRef.current = execution?.id ?? null;
+  });
 
   const fetchWorkflow = React.useCallback(
     async (orgId: string, execId: string, workflowId: string) => {

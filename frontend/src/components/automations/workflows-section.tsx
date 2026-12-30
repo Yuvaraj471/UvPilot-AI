@@ -21,7 +21,7 @@ import {
   EmptyBlock,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { Button } from "@/components/ui/button";
 import {
@@ -178,7 +178,7 @@ export function WorkflowsSection({
 
       {/* Content */}
       {loading && workflows.length === 0 ? (
-        <LoadingBlock label="Loading automation workflows..." />
+        <TableSkeleton rows={6} columns={5} />
       ) : error ? (
         errorStatus === 403 ? (
           <ForbiddenBlock message={error} />

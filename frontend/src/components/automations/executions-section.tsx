@@ -11,7 +11,7 @@ import {
   EmptyBlock,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -181,7 +181,7 @@ export function ExecutionsSection({
 
       {/* Content */}
       {loading && executions.length === 0 ? (
-        <LoadingBlock label="Loading execution history..." />
+        <TableSkeleton rows={6} columns={5} />
       ) : error ? (
         errorStatus === 403 ? (
           <ForbiddenBlock message={error} />

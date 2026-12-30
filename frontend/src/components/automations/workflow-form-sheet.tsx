@@ -152,9 +152,11 @@ export function WorkflowFormSheet({
   const membersReqSeqRef = React.useRef(0);
   const leadsReqSeqRef = React.useRef(0);
 
-  workflowRef.current = workflow;
-  orgIdRef.current = organizationId;
-  canManageRef.current = canManage;
+  React.useEffect(() => {
+    workflowRef.current = workflow;
+    orgIdRef.current = organizationId;
+    canManageRef.current = canManage;
+  });
 
   React.useEffect(() => {
     return () => {

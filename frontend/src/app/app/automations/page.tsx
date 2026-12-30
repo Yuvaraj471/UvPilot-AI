@@ -6,9 +6,11 @@ import { useSession } from "@/components/app/session-context";
 import {
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  PageHeaderSkeleton,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { AutomationsWorkspace } from "@/components/automations/automations-workspace";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default function AutomationsPage() {
   const {
@@ -22,22 +24,25 @@ export default function AutomationsPage() {
   } = useSession();
 
   if (loadingOrgs) {
-    return <LoadingBlock label="Loading automations..." />;
+    return (
+      <div className="space-y-6">
+        <PageHeaderSkeleton />
+        <TableSkeleton rows={6} columns={5} />
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
-      <div className="min-w-0">
-        <p className="text-xs font-medium text-ink-muted">Automations</p>
-        <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight text-navy-900 sm:text-[28px]">
-          Workflow Automations
-        </h1>
-        <p className="mt-1 break-words text-sm text-ink-secondary">
-          {activeOrg
+      <PageHeader
+        eyebrow="Automations"
+        title="Workflow Automations"
+        description={
+          activeOrg
             ? `Configure workflows, review approval requests, and inspect execution logs for ${activeOrg.name}.`
-            : "Configure workflows, approval controls, and execution history across your organization."}
-        </p>
-      </div>
+            : "Configure workflows, approval controls, and execution history across your organization."
+        }
+      />
 
       {error &&
         (errorStatus === 403 ? (
@@ -53,7 +58,7 @@ export default function AutomationsPage() {
       {!error && organizations.length === 0 ? (
         <CreateOrgCard />
       ) : activeOrg ? (
-        <React.Suspense fallback={<LoadingBlock label="Loading workspace..." />}>
+        <React.Suspense fallback={<TableSkeleton rows={6} columns={5} />}>
           <AutomationsWorkspace
             organizationId={activeOrg.id}
             role={activeRole}

@@ -7,7 +7,6 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
-  ChevronDown,
   Info,
   RefreshCw,
   RotateCcw,
@@ -21,6 +20,9 @@ import {
   ErrorBlock,
   ForbiddenBlock,
   LoadingBlock,
+  PageHeaderSkeleton,
+  PanelSkeleton,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import {
   ExecutionStatusBadge,
@@ -32,7 +34,9 @@ import { RejectExecutionDialog } from "@/components/automations/reject-execution
 import { ConfirmDialog } from "@/components/crm/crm-badges";
 import { CrmPagination } from "@/components/crm/crm-pagination";
 import { Badge } from "@/components/ui/badge";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
+import { JsonViewer } from "@/components/ui/json-viewer";
 import { ApiError, backendApi } from "@/lib/api-client";
 import {
   cancelAutomationExecution,
@@ -43,7 +47,6 @@ import {
   canRetryExecution,
   formatAttemptCount,
   formatAutomationTimestamp,
-  formatJsonPretty,
   getManualRetryGuidance,
   shortId,
 } from "@/lib/automation-helpers";
@@ -149,10 +152,12 @@ export default function ExecutionDetailPage() {
   const prevCanManageRef = React.useRef(canManage);
   const roleReverifyTriggeredRef = React.useRef(false);
 
-  orgIdRef.current = organizationId;
-  executionIdRef.current = executionId;
-  canManageRef.current = canManage;
-  currentUserIdRef.current = user.id;
+  React.useEffect(() => {
+    orgIdRef.current = organizationId;
+    executionIdRef.current = executionId;
+    canManageRef.current = canManage;
+    currentUserIdRef.current = user.id;
+  });
 
   React.useEffect(() => {
     const key = `${organizationId ?? "none"}:${executionId}`;
@@ -682,13 +687,22 @@ export default function ExecutionDetailPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Link
-          href="/app/automations?tab=executions"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-navy-900"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Executions
-        </Link>
+        <div className="flex flex-wrap items-center gap-3">
+          <Breadcrumbs
+            items={[
+              { label: "Automations", href: "/app/automations" },
+              { label: "Executions", href: "/app/automations?tab=executions" },
+              { label: execution ? shortId(execution.id) : "Detail" },
+            ]}
+          />
+          <Link
+            href="/app/automations?tab=executions"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-navy-900"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Back to Executions
+          </Link>
+        </div>
         {isValidExecutionId && (
           <Button
             type="button"
@@ -718,7 +732,13 @@ export default function ExecutionDetailPage() {
           message="The execution ID in this address is invalid."
         />
       ) : loadingExecution && !execution ? (
-        <LoadingBlock label="Loading execution details..." />
+        <div className="space-y-6">
+          <PageHeaderSkeleton />
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <PanelSkeleton lines={5} />
+            <PanelSkeleton lines={5} />
+          </div>
+        </div>
       ) : executionError ? (
         executionErrorStatus === 403 ? (
           <ForbiddenBlock message={executionError} />
@@ -1046,24 +1066,22 @@ export default function ExecutionDetailPage() {
               <h2 className="text-sm font-semibold text-navy-900">
                 Input Data
               </h2>
-              <pre className="max-h-72 overflow-auto rounded-lg border border-ivory-200 bg-ivory-50 p-3 font-mono text-xs text-navy-900">
-                {formatJsonPretty(execution.input_data)}
-              </pre>
+              <JsonViewer
+                label="input_data"
+                value={execution.input_data}
+                emptyLabel="No input data recorded."
+              />
             </section>
 
             <section className="space-y-2 rounded-xl border border-ivory-200 bg-white p-4 sm:p-5">
               <h2 className="text-sm font-semibold text-navy-900">
                 Output Data
               </h2>
-              {execution.output_data ? (
-                <pre className="max-h-72 overflow-auto rounded-lg border border-ivory-200 bg-ivory-50 p-3 font-mono text-xs text-navy-900">
-                  {formatJsonPretty(execution.output_data)}
-                </pre>
-              ) : (
-                <div className="flex min-h-[120px] items-center justify-center rounded-lg border border-dashed border-ivory-300 bg-ivory-50/60 p-4 text-xs text-ink-muted">
-                  No output recorded yet.
-                </div>
-              )}
+              <JsonViewer
+                label="output_data"
+                value={execution.output_data}
+                emptyLabel="No output recorded yet."
+              />
             </section>
           </div>
 
@@ -1094,7 +1112,7 @@ export default function ExecutionDetailPage() {
             </div>
 
             {loadingLogs && logs.length === 0 ? (
-              <LoadingBlock label="Loading execution logs..." />
+              <TableSkeleton rows={4} columns={3} />
             ) : logsError ? (
               <ErrorBlock
                 title="Could not load logs"
@@ -1136,15 +1154,12 @@ export default function ExecutionDetailPage() {
                       </p>
 
                       {hasDetails && (
-                        <details className="group rounded-lg border border-ivory-200 bg-white">
-                          <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-[11px] font-medium text-ink-secondary hover:text-navy-900">
-                            <span>View details (JSON)</span>
-                            <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
-                          </summary>
-                          <pre className="max-h-56 overflow-auto border-t border-ivory-200 bg-ivory-50 p-3 font-mono text-xs text-navy-900">
-                            {formatJsonPretty(log.details)}
-                          </pre>
-                        </details>
+                        <JsonViewer
+                          label="Log details (JSON)"
+                          value={log.details}
+                          defaultOpen={false}
+                          preClassName="max-h-56"
+                        />
                       )}
                     </article>
                   );

@@ -20,7 +20,7 @@ import {
   EmptyBlock,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -193,13 +193,7 @@ export function ApprovalsQueueSection({
 
       {/* Content */}
       {loading && executions.length === 0 ? (
-        <LoadingBlock
-          label={
-            mode === "review"
-              ? "Loading pending approvals..."
-              : "Loading decision history..."
-          }
-        />
+        <TableSkeleton rows={5} columns={5} />
       ) : error ? (
         errorStatus === 403 ? (
           <ForbiddenBlock message={error} />

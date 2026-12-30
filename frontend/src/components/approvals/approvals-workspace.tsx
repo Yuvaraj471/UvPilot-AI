@@ -192,11 +192,13 @@ export function ApprovalsWorkspace({
   const prevCanReviewRef = React.useRef(canReview);
   const roleReverifyTriggeredRef = React.useRef(false);
 
-  orgIdRef.current = organizationId;
-  canReviewRef.current = canReview;
-  currentUserIdRef.current = user.id;
-  approveTargetIdRef.current = approveTarget?.id ?? null;
-  rejectTargetIdRef.current = rejectTarget?.id ?? null;
+  React.useEffect(() => {
+    orgIdRef.current = organizationId;
+    canReviewRef.current = canReview;
+    currentUserIdRef.current = user.id;
+    approveTargetIdRef.current = approveTarget?.id ?? null;
+    rejectTargetIdRef.current = rejectTarget?.id ?? null;
+  });
 
   // Reset immediately on organization change
   React.useEffect(() => {

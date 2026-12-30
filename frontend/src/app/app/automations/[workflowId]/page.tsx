@@ -20,6 +20,9 @@ import {
   ErrorBlock,
   ForbiddenBlock,
   LoadingBlock,
+  PageHeaderSkeleton,
+  PanelSkeleton,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import {
   ActionPolicySummary,
@@ -33,12 +36,13 @@ import { WorkflowFormSheet } from "@/components/automations/workflow-form-sheet"
 import { ConfirmDialog } from "@/components/crm/crm-badges";
 import { CrmPagination } from "@/components/crm/crm-pagination";
 import { Badge } from "@/components/ui/badge";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
+import { JsonViewer } from "@/components/ui/json-viewer";
 import { ApiError, backendApi } from "@/lib/api-client";
 import {
   EXECUTION_STATUS_LABELS,
   formatAutomationTimestamp,
-  formatJsonPretty,
   formatTriggerSummary,
   shortId,
 } from "@/lib/automation-helpers";
@@ -138,9 +142,11 @@ export default function WorkflowDetailPage() {
   const prevKeyRef = React.useRef<string>("");
   const prevCanManageRef = React.useRef(canManage);
 
-  orgIdRef.current = organizationId;
-  workflowIdRef.current = workflowId;
-  canManageRef.current = canManage;
+  React.useEffect(() => {
+    orgIdRef.current = organizationId;
+    workflowIdRef.current = workflowId;
+    canManageRef.current = canManage;
+  });
 
   React.useEffect(() => {
     const key = `${organizationId ?? "none"}:${workflowId}`;
@@ -415,12 +421,18 @@ export default function WorkflowDetailPage() {
 
   return (
     <div className="space-y-6">
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Breadcrumbs
+          items={[
+            { label: "Automations", href: "/app/automations" },
+            { label: workflow ? workflow.name : "Workflow Detail" },
+          ]}
+        />
         <Link
           href="/app/automations"
           className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-navy-900"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           Back to Automations
         </Link>
       </div>
@@ -431,7 +443,13 @@ export default function WorkflowDetailPage() {
           message="The workflow ID in this address is invalid."
         />
       ) : loadingWorkflow && !workflow ? (
-        <LoadingBlock label="Loading workflow details..." />
+        <div className="space-y-6">
+          <PageHeaderSkeleton />
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <PanelSkeleton lines={5} />
+            <PanelSkeleton lines={5} />
+          </div>
+        </div>
       ) : workflowError ? (
         workflowErrorStatus === 403 ? (
           <ForbiddenBlock message={workflowError} />
@@ -621,22 +639,18 @@ export default function WorkflowDetailPage() {
                 Saved Configuration (JSON)
               </h2>
               <div className="space-y-3">
-                <div>
-                  <p className="mb-1 text-xs font-medium text-ink-muted">
-                    trigger_config
-                  </p>
-                  <pre className="max-h-40 overflow-auto rounded-lg border border-ivory-200 bg-ivory-50 p-3 font-mono text-xs text-navy-900">
-                    {formatJsonPretty(workflow.trigger_config)}
-                  </pre>
-                </div>
-                <div>
-                  <p className="mb-1 text-xs font-medium text-ink-muted">
-                    workflow_config
-                  </p>
-                  <pre className="max-h-40 overflow-auto rounded-lg border border-ivory-200 bg-ivory-50 p-3 font-mono text-xs text-navy-900">
-                    {formatJsonPretty(workflow.workflow_config)}
-                  </pre>
-                </div>
+                <JsonViewer
+                  label="trigger_config"
+                  value={workflow.trigger_config}
+                  emptyLabel="No trigger configuration recorded."
+                  preClassName="max-h-48"
+                />
+                <JsonViewer
+                  label="workflow_config"
+                  value={workflow.workflow_config}
+                  emptyLabel="No workflow configuration recorded."
+                  preClassName="max-h-48"
+                />
               </div>
             </section>
           </div>
@@ -690,7 +704,7 @@ export default function WorkflowDetailPage() {
             </div>
 
             {loadingExecutions && executions.length === 0 ? (
-              <LoadingBlock label="Loading executions..." />
+              <TableSkeleton rows={5} columns={4} />
             ) : executionsError ? (
               <ErrorBlock
                 title="Could not load executions"

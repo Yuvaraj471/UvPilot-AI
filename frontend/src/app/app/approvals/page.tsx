@@ -6,9 +6,11 @@ import { useSession } from "@/components/app/session-context";
 import {
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  PageHeaderSkeleton,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { ApprovalsWorkspace } from "@/components/approvals/approvals-workspace";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default function ApprovalsPage() {
   const {
@@ -22,22 +24,25 @@ export default function ApprovalsPage() {
   } = useSession();
 
   if (loadingOrgs) {
-    return <LoadingBlock label="Loading approvals..." />;
+    return (
+      <div className="space-y-6">
+        <PageHeaderSkeleton />
+        <TableSkeleton rows={5} columns={5} />
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
-      <div className="min-w-0">
-        <p className="text-xs font-medium text-ink-muted">Governance</p>
-        <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight text-navy-900 sm:text-[28px]">
-          Approvals
-        </h1>
-        <p className="mt-1 break-words text-sm text-ink-secondary">
-          {activeOrg
-            ? `Review high-risk automation execution requests for ${activeOrg.name}.`
-            : "Review high-risk automation execution requests before they proceed."}
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Governance"
+        title="Approvals"
+        description={
+          activeOrg
+            ? `Review high-risk automation execution requests and audit decisions for ${activeOrg.name}.`
+            : "Review high-risk automation execution requests before they proceed."
+        }
+      />
 
       {error &&
         (errorStatus === 403 ? (
@@ -53,7 +58,7 @@ export default function ApprovalsPage() {
       {!error && organizations.length === 0 ? (
         <CreateOrgCard />
       ) : activeOrg ? (
-        <React.Suspense fallback={<LoadingBlock label="Loading queue..." />}>
+        <React.Suspense fallback={<TableSkeleton rows={5} columns={5} />}>
           <ApprovalsWorkspace
             organizationId={activeOrg.id}
             role={activeRole}
