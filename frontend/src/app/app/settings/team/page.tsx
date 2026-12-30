@@ -6,10 +6,14 @@ import { useSession } from "@/components/app/session-context";
 import {
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  PageHeaderSkeleton,
+  PanelSkeleton,
   RoleBadge,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { TeamSettingsWorkspace } from "@/components/team/team-settings-workspace";
+import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default function TeamSettingsPage() {
   const {
@@ -30,7 +34,12 @@ export default function TeamSettingsPage() {
   const [orgNotice, setOrgNotice] = React.useState<string | null>(null);
 
   if (loadingOrgs) {
-    return <LoadingBlock label="Loading organization settings..." />;
+    return (
+      <div className="space-y-6">
+        <PageHeaderSkeleton />
+        <TableSkeleton rows={5} columns={5} />
+      </div>
+    );
   }
 
   const hasOrgLoadFailure = Boolean(orgsError);
@@ -38,43 +47,39 @@ export default function TeamSettingsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-ink-muted">
-            Organization Settings
-          </p>
-          <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight text-navy-900 sm:text-[28px]">
-            Team & Organization
-          </h1>
-          <p className="mt-1 break-words text-sm text-ink-secondary">
-            {activeOrg
-              ? `Active workspace: ${activeOrg.name}`
-              : hasOrgLoadFailure
-                ? "Unable to retrieve your organization right now."
-                : "Create your first organization to get started."}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {activeOrg && !loadingRole && !switchingOrg && !roleError && (
+      <PageHeader
+        eyebrow="Settings"
+        title="Team & Organization"
+        badge={
+          activeOrg && !loadingRole && !switchingOrg && !roleError ? (
             <RoleBadge role={activeRole} />
-          )}
-          {activeOrg && roleError && (
+          ) : activeOrg && roleError ? (
             <span className="text-xs font-medium text-status-crimson">
               {roleErrorStatus === 403 ? "Access denied" : "Role unavailable"}
             </span>
-          )}
-          {!hasOrgLoadFailure && (
-            <button
+          ) : undefined
+        }
+        description={
+          activeOrg
+            ? `Active workspace: ${activeOrg.name}`
+            : hasOrgLoadFailure
+              ? "Unable to retrieve your organization right now."
+              : "Create your first organization to get started."
+        }
+        actions={
+          !hasOrgLoadFailure ? (
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => setShowCreateOrg((prev) => !prev)}
-              className="inline-flex h-9 items-center justify-center rounded-lg border border-ivory-300 bg-white px-3.5 text-xs font-medium text-navy-900 transition-colors cursor-pointer hover:bg-ivory-100"
+              className="h-11 sm:h-9"
             >
               {showCreateOrg ? "Hide form" : "+ New organization"}
-            </button>
-          )}
-        </div>
-      </div>
+            </Button>
+          ) : undefined
+        }
+      />
 
       {orgNotice && (
         <div
@@ -85,7 +90,7 @@ export default function TeamSettingsPage() {
           <button
             type="button"
             onClick={() => setOrgNotice(null)}
-            className="text-xs font-medium text-ink-muted hover:text-navy-900 cursor-pointer"
+            className="min-h-[36px] px-2 text-xs font-medium text-ink-muted hover:text-navy-900 cursor-pointer"
           >
             Dismiss
           </button>
@@ -109,9 +114,7 @@ export default function TeamSettingsPage() {
       )}
 
       {activeOrg && (
-        <React.Suspense
-          fallback={<LoadingBlock label="Loading team settings..." />}
-        >
+        <React.Suspense fallback={<PanelSkeleton lines={6} />}>
           <TeamSettingsWorkspace
             organization={activeOrg}
             role={activeRole}

@@ -2,14 +2,21 @@
 
 import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Building2, UsersRound } from "lucide-react";
+import { Building2, ShieldCheck, UsersRound } from "lucide-react";
 import { useSession } from "@/components/app/session-context";
-import { ErrorBlock, LoadingBlock } from "@/components/app/state-blocks";
+import { ErrorBlock, PanelSkeleton } from "@/components/app/state-blocks";
+import { AccountSettingsSection } from "@/components/team/account-settings-section";
 import { InviteMemberSheet } from "@/components/team/invite-member-sheet";
 import { MemberDetailSheet } from "@/components/team/member-detail-sheet";
 import { OrganizationSettingsSection } from "@/components/team/organization-settings-section";
 import { TeamDirectorySection } from "@/components/team/team-directory-section";
+import { useToast } from "@/components/ui/toast";
 import { ApiError, backendApi } from "@/lib/api-client";
+import {
+  SETTINGS_TABS,
+  parseSettingsTab,
+  type SettingsTab,
+} from "@/lib/settings-helpers";
 import type {
   MemberRole,
   OrganizationResponse,
@@ -17,12 +24,6 @@ import type {
   TeamMemberResponse,
 } from "@/types/api";
 import { cn } from "@/lib/utils";
-
-type SettingsTab = "team" | "organization";
-
-function parseTab(raw: string | null): SettingsTab {
-  return raw === "organization" ? "organization" : "team";
-}
 
 interface TeamSettingsWorkspaceProps {
   organization: OrganizationResponse;
@@ -52,6 +53,7 @@ export function TeamSettingsWorkspace({
     updateOrganizationInContext,
   } = useSession();
 
+  const { toast } = useToast();
   const roleReady =
     !loadingOrgs &&
     !loadingRole &&
@@ -62,7 +64,12 @@ export function TeamSettingsWorkspace({
 
   const canAdmin = roleReady && (role === "owner" || role === "admin");
 
-  const activeTab = parseTab(searchParams.get("tab"));
+  const activeTab = parseSettingsTab(searchParams.get("tab"));
+  const tabRefs = React.useRef<Record<SettingsTab, HTMLButtonElement | null>>({
+    team: null,
+    organization: null,
+    account: null,
+  });
 
   const updateUrl = React.useCallback(
     (patch: Record<string, string | null>, replace = false) => {
@@ -175,7 +182,7 @@ export function TeamSettingsWorkspace({
   }, [roleReady, organizationId, loadMembers]);
 
   if (loadingOrgs || loadingRole || switchingOrg) {
-    return <LoadingBlock label="Verifying workspace permissions..." />;
+    return <PanelSkeleton lines={5} />;
   }
 
   if (roleError) {
@@ -193,7 +200,7 @@ export function TeamSettingsWorkspace({
   }
 
   if (!roleReady) {
-    return <LoadingBlock label="Preparing workspace settings..." />;
+    return <PanelSkeleton lines={5} />;
   }
 
   const hasFreshMembers =
@@ -201,6 +208,25 @@ export function TeamSettingsWorkspace({
     !switchingOrg &&
     !membersError &&
     loadedOrgId === organizationId;
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const idx = SETTINGS_TABS.indexOf(activeTab);
+    let nextTab: SettingsTab | null = null;
+    if (event.key === "ArrowRight") {
+      nextTab = SETTINGS_TABS[(idx + 1) % SETTINGS_TABS.length];
+    } else if (event.key === "ArrowLeft") {
+      nextTab =
+        SETTINGS_TABS[(idx - 1 + SETTINGS_TABS.length) % SETTINGS_TABS.length];
+    } else if (event.key === "Home") {
+      nextTab = SETTINGS_TABS[0];
+    } else if (event.key === "End") {
+      nextTab = SETTINGS_TABS[SETTINGS_TABS.length - 1];
+    }
+    if (!nextTab) return;
+    event.preventDefault();
+    updateUrl({ tab: nextTab === "team" ? null : nextTab });
+    tabRefs.current[nextTab]?.focus();
+  };
 
   return (
     <div className="space-y-5">
@@ -213,7 +239,7 @@ export function TeamSettingsWorkspace({
           <button
             type="button"
             onClick={() => setNotice(null)}
-            className="text-xs font-medium text-ink-muted hover:text-navy-900 cursor-pointer"
+            className="min-h-[36px] px-2 text-xs font-medium text-ink-muted hover:text-navy-900 cursor-pointer"
           >
             Dismiss
           </button>
@@ -223,67 +249,107 @@ export function TeamSettingsWorkspace({
       {/* Tab Bar */}
       <div
         role="tablist"
-        aria-label="Team and organization settings"
-        className="flex w-full gap-1 rounded-xl border border-ivory-200 bg-ivory-100 p-1 sm:inline-flex sm:w-auto"
+        aria-label="Team, organization, and account settings"
+        className="grid w-full grid-cols-3 gap-1 rounded-xl border border-ivory-200 bg-ivory-100 p-1 sm:inline-flex sm:w-auto"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "team"}
-          onClick={() => updateUrl({ tab: "team" })}
-          className={cn(
-            "inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer sm:flex-none",
-            activeTab === "team"
-              ? "bg-white text-navy-900 shadow-sm"
-              : "text-ink-secondary hover:text-navy-900"
-          )}
-        >
-          <UsersRound className="h-3.5 w-3.5" />
-          Team
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "organization"}
-          onClick={() => updateUrl({ tab: "organization" })}
-          className={cn(
-            "inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer sm:flex-none",
-            activeTab === "organization"
-              ? "bg-white text-navy-900 shadow-sm"
-              : "text-ink-secondary hover:text-navy-900"
-          )}
-        >
-          <Building2 className="h-3.5 w-3.5" />
-          Organization
-        </button>
+        {(
+          [
+            { id: "team", label: "Team", icon: UsersRound },
+            { id: "organization", label: "Organization", icon: Building2 },
+            { id: "account", label: "Account", icon: ShieldCheck },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              ref={(el) => {
+                tabRefs.current[item.id] = el;
+              }}
+              id={`tab-settings-${item.id}`}
+              type="button"
+              role="tab"
+              tabIndex={active ? 0 : -1}
+              aria-selected={active}
+              aria-controls={`panel-settings-${item.id}`}
+              onClick={() =>
+                updateUrl({ tab: item.id === "team" ? null : item.id })
+              }
+              onKeyDown={handleTabKeyDown}
+              className={cn(
+                "inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-orange motion-reduce:transition-none sm:min-h-[36px] sm:px-4",
+                active
+                  ? "bg-white text-navy-900 shadow-sm"
+                  : "text-ink-secondary hover:text-navy-900"
+              )}
+            >
+              <Icon className="hidden h-3.5 w-3.5 shrink-0 sm:block" aria-hidden="true" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {activeTab === "team" ? (
-        <TeamDirectorySection
-          members={members}
-          hasFreshMembers={hasFreshMembers}
-          loading={loadingMembers}
-          error={membersError}
-          errorStatus={membersErrorStatus}
-          actorRole={role}
-          currentUserId={user.id}
-          canAdmin={canAdmin}
-          onRefresh={() => void loadMembers(organizationId)}
-          onInvite={() => setInviteOpen(true)}
-          onSelectMember={(member) => setSelectedMember(member)}
-        />
-      ) : (
-        <OrganizationSettingsSection
-          organizationId={organizationId}
-          actorRole={role}
-          onUpdated={(updated) => {
-            updateOrganizationInContext(updated);
-          }}
-          onDeactivated={(deactivatedName) => {
-            onOrgDeactivated?.(deactivatedName);
-            void refreshOrganizations();
-          }}
-        />
+      {activeTab === "team" && (
+        <div
+          id="panel-settings-team"
+          role="tabpanel"
+          aria-labelledby="tab-settings-team"
+        >
+          <TeamDirectorySection
+            members={members}
+            hasFreshMembers={hasFreshMembers}
+            loading={loadingMembers}
+            error={membersError}
+            errorStatus={membersErrorStatus}
+            actorRole={role}
+            currentUserId={user.id}
+            canAdmin={canAdmin}
+            onRefresh={() => void loadMembers(organizationId)}
+            onInvite={() => setInviteOpen(true)}
+            onSelectMember={(member) => setSelectedMember(member)}
+          />
+        </div>
+      )}
+
+      {activeTab === "organization" && (
+        <div
+          id="panel-settings-organization"
+          role="tabpanel"
+          aria-labelledby="tab-settings-organization"
+        >
+          <OrganizationSettingsSection
+            organizationId={organizationId}
+            actorRole={role}
+            onUpdated={(updated) => {
+              updateOrganizationInContext(updated);
+              toast({
+                variant: "success",
+                title: "Organization updated",
+                description: `Saved changes for ${updated.name}.`,
+              });
+            }}
+            onDeactivated={(deactivatedName) => {
+              onOrgDeactivated?.(deactivatedName);
+              void refreshOrganizations();
+            }}
+          />
+        </div>
+      )}
+
+      {activeTab === "account" && (
+        <div
+          id="panel-settings-account"
+          role="tabpanel"
+          aria-labelledby="tab-settings-account"
+        >
+          <AccountSettingsSection
+            user={user}
+            organization={organization}
+            role={role}
+          />
+        </div>
       )}
 
       <InviteMemberSheet
@@ -309,6 +375,11 @@ export function TeamSettingsWorkspace({
           setMembers((prev) =>
             prev.map((m) => (m.id === updated.id ? updated : m))
           );
+          toast({
+            variant: "success",
+            title: "Member updated",
+            description: message,
+          });
         }}
       />
     </div>

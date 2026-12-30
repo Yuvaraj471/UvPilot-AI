@@ -3,6 +3,8 @@
 import * as React from "react";
 import { AlertCircle, CheckCircle2, Info, Loader2, MailPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import {
   Sheet,
   SheetContent,
@@ -71,8 +73,10 @@ export function InviteMemberSheet({
   const canInviteRef = React.useRef(canInvite);
   const mutationSeqRef = React.useRef(0);
 
-  orgIdRef.current = organizationId;
-  canInviteRef.current = canInvite;
+  React.useEffect(() => {
+    orgIdRef.current = organizationId;
+    canInviteRef.current = canInvite;
+  });
 
   React.useEffect(() => {
     return () => {
@@ -275,22 +279,22 @@ export function InviteMemberSheet({
                 >
                   Email address <span className="text-status-crimson">*</span>
                 </label>
-                <input
+                <Input
                   id="invite-member-email"
                   type="email"
                   autoComplete="email"
                   value={email}
+                  hasError={Boolean(emailError)}
                   disabled={submitting || !canInvite}
                   onChange={(e) => {
                     setEmail(e.target.value);
                     if (emailError) setEmailError(null);
                   }}
                   placeholder="colleague@company.com"
-                  aria-invalid={Boolean(emailError)}
                   aria-describedby={
                     emailError ? "invite-member-email-error" : undefined
                   }
-                  className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 placeholder:text-ink-muted focus:border-navy-900 focus:outline-none disabled:opacity-60"
+                  className="h-11 sm:h-10"
                 />
                 {emailError && (
                   <p
@@ -309,19 +313,19 @@ export function InviteMemberSheet({
                 >
                   Role <span className="text-status-crimson">*</span>
                 </label>
-                <select
+                <Select
                   id="invite-member-role"
                   value={role}
                   disabled={submitting || !canInvite}
                   onChange={(e) => setRole(e.target.value as InvitationRole)}
-                  className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 focus:border-navy-900 focus:outline-none disabled:opacity-60"
+                  className="h-11 sm:h-10"
                 >
                   {allowedRoles.map((option) => (
                     <option key={option} value={option}>
                       {ROLE_LABELS[option]}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <p className="text-xs leading-relaxed text-ink-muted">
                   {ROLE_DESCRIPTIONS[role]}
                 </p>
@@ -361,12 +365,12 @@ export function InviteMemberSheet({
               >
                 {submitting ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                     Sending...
                   </>
                 ) : (
                   <>
-                    <MailPlus className="h-4 w-4" />
+                    <MailPlus className="h-4 w-4" aria-hidden="true" />
                     Send invitation
                   </>
                 )}

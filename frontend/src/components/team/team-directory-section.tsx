@@ -1,16 +1,30 @@
 "use client";
 
 import * as React from "react";
-import { Info, MailPlus, RefreshCw, Search, X } from "lucide-react";
+import {
+  Info,
+  MailPlus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  UserCheck,
+  UserX,
+  UsersRound,
+  X,
+} from "lucide-react";
 import {
   EmptyBlock,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
   RoleBadge,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { StatCard } from "@/components/ui/stat-card";
+import { summarizeTeamMembers } from "@/lib/settings-helpers";
 import {
   EMPLOYMENT_TYPE_LABELS,
   ROLE_LABELS,
@@ -67,6 +81,11 @@ export function TeamDirectorySection({
   const hasActiveFilters =
     search.trim().length > 0 || roleFilter !== "" || statusFilter !== "all";
 
+  const summaryStats = React.useMemo(
+    () => summarizeTeamMembers(members),
+    [members]
+  );
+
   function clearFilters() {
     setSearch("");
     setRoleFilter("");
@@ -75,9 +94,42 @@ export function TeamDirectorySection({
 
   return (
     <div className="space-y-4">
+      {hasFreshMembers && members.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label="Total Members"
+            value={summaryStats.total}
+            hint="All members in this organization"
+            icon={UsersRound}
+            tone="default"
+          />
+          <StatCard
+            label="Active Members"
+            value={summaryStats.active}
+            hint="Members with active access"
+            icon={UserCheck}
+            tone="sage"
+          />
+          <StatCard
+            label="Inactive Members"
+            value={summaryStats.inactive}
+            hint="Deactivated memberships"
+            icon={UserX}
+            tone={summaryStats.inactive > 0 ? "amber" : "default"}
+          />
+          <StatCard
+            label="Owners & Admins"
+            value={summaryStats.ownersAndAdmins}
+            hint="Privileged workspace roles"
+            icon={ShieldCheck}
+            tone="default"
+          />
+        </div>
+      )}
+
       {canAdmin && (
         <div className="flex items-start gap-2.5 rounded-xl border border-ivory-300 bg-ivory-50/80 px-4 py-3 text-xs leading-relaxed text-ink-secondary">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" />
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" aria-hidden="true" />
           <p>
             You can send new email invitations from here. Listing pending invitations, resending, and revocation are not currently supported by the server.
           </p>
@@ -88,22 +140,26 @@ export function TeamDirectorySection({
       <div className="flex flex-col gap-3 rounded-xl border border-ivory-200 bg-white p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center">
           <div className="relative min-w-0 flex-1 sm:col-span-2 lg:max-w-xs">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-            <input
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
+            />
+            <Input
               type="search"
               aria-label="Search team members"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search email, title, department..."
-              className="h-9 w-full rounded-lg border border-ivory-300 bg-white pr-3 pl-9 text-sm text-navy-900 placeholder:text-ink-muted focus:border-navy-900 focus:outline-none"
+              className="h-11 pl-9 sm:h-9"
             />
           </div>
 
-          <select
+          <Select
             aria-label="Filter members by role"
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value as MemberRole | "")}
-            className="h-9 w-full rounded-lg border border-ivory-300 bg-white px-2.5 text-xs font-medium text-navy-900 focus:border-navy-900 focus:outline-none lg:w-auto"
+            wrapperClassName="w-full lg:w-[145px]"
+            className="h-11 text-xs font-medium sm:h-9"
           >
             <option value="">All roles</option>
             {ROLE_OPTIONS.map((role) => (
@@ -111,20 +167,21 @@ export function TeamDirectorySection({
                 {ROLE_LABELS[role]}
               </option>
             ))}
-          </select>
+          </Select>
 
-          <select
+          <Select
             aria-label="Filter members by status"
             value={statusFilter}
             onChange={(e) =>
               setStatusFilter(e.target.value as "all" | "active" | "inactive")
             }
-            className="h-9 w-full rounded-lg border border-ivory-300 bg-white px-2.5 text-xs font-medium text-navy-900 focus:border-navy-900 focus:outline-none lg:w-auto"
+            wrapperClassName="w-full lg:w-[145px]"
+            className="h-11 text-xs font-medium sm:h-9"
           >
             <option value="all">All statuses</option>
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>
-          </select>
+          </Select>
 
           {hasActiveFilters && (
             <Button
@@ -132,9 +189,9 @@ export function TeamDirectorySection({
               variant="ghost"
               size="sm"
               onClick={clearFilters}
-              className="h-9 justify-center text-ink-secondary sm:col-span-2 lg:col-span-1 lg:w-auto"
+              className="h-11 justify-center text-ink-secondary sm:col-span-2 sm:h-9 lg:col-span-1 lg:w-auto"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
               Clear filters
             </Button>
           )}
@@ -147,9 +204,12 @@ export function TeamDirectorySection({
             size="sm"
             disabled={loading}
             onClick={onRefresh}
-            className="h-9 flex-1 sm:flex-none"
+            className="h-11 flex-1 sm:h-9 sm:flex-none"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw
+              aria-hidden="true"
+              className={`h-3.5 w-3.5 motion-reduce:animate-none ${loading ? "animate-spin" : ""}`}
+            />
             Refresh
           </Button>
           {canAdmin && (
@@ -157,9 +217,9 @@ export function TeamDirectorySection({
               type="button"
               size="sm"
               onClick={onInvite}
-              className="h-9 flex-1 sm:flex-none"
+              className="h-11 flex-1 sm:h-9 sm:flex-none"
             >
-              <MailPlus className="h-3.5 w-3.5" />
+              <MailPlus className="h-3.5 w-3.5" aria-hidden="true" />
               Invite member
             </Button>
           )}
@@ -195,7 +255,7 @@ export function TeamDirectorySection({
           />
         )
       ) : loading || !hasFreshMembers ? (
-        <LoadingBlock label="Loading team members..." />
+        <TableSkeleton rows={5} columns={6} />
       ) : filteredMembers.length === 0 ? (
         <EmptyBlock
           title={
@@ -368,7 +428,7 @@ export function TeamDirectorySection({
                     variant="outline"
                     size="sm"
                     onClick={() => onSelectMember(member)}
-                    className="h-10 w-full"
+                    className="h-11 w-full"
                   >
                     {manageable ? "Manage member" : "View details"}
                   </Button>

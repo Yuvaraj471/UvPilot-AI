@@ -1,15 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { AlertCircle, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Copy, Loader2 } from "lucide-react";
 import {
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  PanelSkeleton,
 } from "@/components/app/state-blocks";
 import { DeactivateOrgDialog } from "@/components/team/deactivate-org-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useToast } from "@/components/ui/toast";
 import { ApiError, backendApi } from "@/lib/api-client";
 import {
   buildOrganizationPatch,
@@ -38,6 +40,7 @@ export function OrganizationSettingsSection({
   onUpdated,
   onDeactivated,
 }: OrganizationSettingsSectionProps) {
+  const { toast } = useToast();
   const canEdit = actorRole === "owner" || actorRole === "admin";
   const isOwner = actorRole === "owner";
 
@@ -70,9 +73,11 @@ export function OrganizationSettingsSection({
   const isOwnerRef = React.useRef(isOwner);
   const prevOrgIdRef = React.useRef(organizationId);
 
-  orgIdRef.current = organizationId;
-  canEditRef.current = canEdit;
-  isOwnerRef.current = isOwner;
+  React.useEffect(() => {
+    orgIdRef.current = organizationId;
+    canEditRef.current = canEdit;
+    isOwnerRef.current = isOwner;
+  });
 
   const hydrate = React.useCallback((data: OrganizationResponse) => {
     setOrg(data);
@@ -260,7 +265,7 @@ export function OrganizationSettingsSection({
   }
 
   if (loading && !org) {
-    return <LoadingBlock label="Loading organization details..." />;
+    return <PanelSkeleton lines={6} />;
   }
 
   if (error) {
@@ -296,9 +301,16 @@ export function OrganizationSettingsSection({
                 : "Only workspace owners and administrators can update organization details."}
             </p>
           </div>
-          <Badge variant={org.is_active ? "sage" : "default"} className="text-[11px]">
-            {org.is_active ? "Active" : "Inactive"}
-          </Badge>
+          <div className="flex items-center gap-1.5">
+            {!canEdit && (
+              <Badge variant="default" className="text-[10.5px] font-medium">
+                Read-only
+              </Badge>
+            )}
+            <Badge variant={org.is_active ? "sage" : "default"} className="text-[11px]">
+              {org.is_active ? "Active" : "Inactive"}
+            </Badge>
+          </div>
         </div>
 
         {saveNotice && (
@@ -329,11 +341,12 @@ export function OrganizationSettingsSection({
             >
               Organization name <span className="text-status-crimson">*</span>
             </label>
-            <input
+            <Input
               id="org-settings-name"
               type="text"
               maxLength={150}
               value={name}
+              hasError={Boolean(fieldErrors.name)}
               disabled={!canEdit || saving}
               onChange={(e) => {
                 setName(e.target.value);
@@ -341,11 +354,10 @@ export function OrganizationSettingsSection({
                   setFieldErrors((prev) => ({ ...prev, name: undefined }));
                 }
               }}
-              aria-invalid={Boolean(fieldErrors.name)}
               aria-describedby={
                 fieldErrors.name ? "org-settings-name-error" : undefined
               }
-              className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 focus:border-navy-900 focus:outline-none disabled:bg-ivory-50 disabled:opacity-75"
+              className="h-11 sm:h-10"
             />
             {fieldErrors.name && (
               <p
@@ -364,10 +376,11 @@ export function OrganizationSettingsSection({
             >
               Business email <span className="text-status-crimson">*</span>
             </label>
-            <input
+            <Input
               id="org-settings-email"
               type="email"
               value={email}
+              hasError={Boolean(fieldErrors.email)}
               disabled={!canEdit || saving}
               onChange={(e) => {
                 setEmail(e.target.value);
@@ -375,11 +388,10 @@ export function OrganizationSettingsSection({
                   setFieldErrors((prev) => ({ ...prev, email: undefined }));
                 }
               }}
-              aria-invalid={Boolean(fieldErrors.email)}
               aria-describedby={
                 fieldErrors.email ? "org-settings-email-error" : undefined
               }
-              className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 focus:border-navy-900 focus:outline-none disabled:bg-ivory-50 disabled:opacity-75"
+              className="h-11 sm:h-10"
             />
             {fieldErrors.email && (
               <p
@@ -398,11 +410,12 @@ export function OrganizationSettingsSection({
             >
               Phone
             </label>
-            <input
+            <Input
               id="org-settings-phone"
               type="tel"
               maxLength={20}
               value={phone}
+              hasError={Boolean(fieldErrors.phone)}
               disabled={!canEdit || saving}
               onChange={(e) => {
                 setPhone(e.target.value);
@@ -411,11 +424,10 @@ export function OrganizationSettingsSection({
                 }
               }}
               placeholder="+91 98765 43210"
-              aria-invalid={Boolean(fieldErrors.phone)}
               aria-describedby={
                 fieldErrors.phone ? "org-settings-phone-error" : undefined
               }
-              className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 placeholder:text-ink-muted focus:border-navy-900 focus:outline-none disabled:bg-ivory-50 disabled:opacity-75"
+              className="h-11 sm:h-10"
             />
             {fieldErrors.phone && (
               <p
@@ -434,11 +446,12 @@ export function OrganizationSettingsSection({
             >
               Business type
             </label>
-            <input
+            <Input
               id="org-settings-business-type"
               type="text"
               maxLength={100}
               value={businessType}
+              hasError={Boolean(fieldErrors.business_type)}
               disabled={!canEdit || saving}
               onChange={(e) => {
                 setBusinessType(e.target.value);
@@ -450,13 +463,12 @@ export function OrganizationSettingsSection({
                 }
               }}
               placeholder="e.g. Retail, Services, Wholesale"
-              aria-invalid={Boolean(fieldErrors.business_type)}
               aria-describedby={
                 fieldErrors.business_type
                   ? "org-settings-business-type-error"
                   : undefined
               }
-              className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 placeholder:text-ink-muted focus:border-navy-900 focus:outline-none disabled:bg-ivory-50 disabled:opacity-75"
+              className="h-11 sm:h-10"
             />
             {fieldErrors.business_type && (
               <p
@@ -472,8 +484,37 @@ export function OrganizationSettingsSection({
         <dl className="grid grid-cols-1 gap-3 border-t border-ivory-100 pt-4 text-xs sm:grid-cols-3">
           <div>
             <dt className="text-ink-muted">Organization ID</dt>
-            <dd className="mt-0.5 font-mono text-[11px] text-ink-secondary [overflow-wrap:anywhere]">
-              {org.id}
+            <dd className="mt-0.5 flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[11px] text-ink-secondary [overflow-wrap:anywhere]">
+                {org.id}
+              </span>
+              <button
+                type="button"
+                aria-label="Copy organization ID"
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(org.id)
+                    .then(() =>
+                      toast({
+                        variant: "success",
+                        title: "Organization ID copied",
+                        description: org.id,
+                      })
+                    )
+                    .catch(() =>
+                      toast({
+                        variant: "error",
+                        title: "Could not copy organization ID",
+                        description:
+                          "Clipboard access is unavailable in this browser.",
+                      })
+                    );
+                }}
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-ivory-200 bg-ivory-50 px-2 text-[11px] font-medium text-ink-secondary transition-colors cursor-pointer hover:border-ivory-300 hover:text-navy-900 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-orange motion-reduce:transition-none"
+              >
+                <Copy className="h-3 w-3" aria-hidden="true" />
+                Copy
+              </button>
             </dd>
           </div>
           <div>
@@ -515,7 +556,7 @@ export function OrganizationSettingsSection({
             >
               {saving ? (
                 <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                   Saving...
                 </>
               ) : (

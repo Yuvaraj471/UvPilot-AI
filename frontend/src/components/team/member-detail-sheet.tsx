@@ -6,6 +6,8 @@ import { RoleBadge } from "@/components/app/state-blocks";
 import { ConfirmDialog } from "@/components/crm/crm-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import {
   Sheet,
   SheetContent,
@@ -104,10 +106,12 @@ export function MemberDetailSheet({
   const actorRoleRef = React.useRef(actorRole);
   const currentUserIdRef = React.useRef(currentUserId);
 
-  orgIdRef.current = organizationId;
-  memberRef.current = member;
-  actorRoleRef.current = actorRole;
-  currentUserIdRef.current = currentUserId;
+  React.useEffect(() => {
+    orgIdRef.current = organizationId;
+    memberRef.current = member;
+    actorRoleRef.current = actorRole;
+    currentUserIdRef.current = currentUserId;
+  });
 
   const hydrateFromMember = React.useCallback(
     (
@@ -470,7 +474,7 @@ export function MemberDetailSheet({
                   role="status"
                   className="flex items-center gap-2 text-xs text-ink-muted"
                 >
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                   Refreshing latest member details...
                 </div>
               )}
@@ -600,11 +604,12 @@ export function MemberDetailSheet({
                       >
                         Job title
                       </label>
-                      <input
+                      <Input
                         id="member-job-title"
                         type="text"
                         maxLength={100}
                         value={jobTitle}
+                        hasError={Boolean(profileErrors.job_title)}
                         disabled={anyBusy}
                         onChange={(e) => {
                           profileDirtyRef.current = true;
@@ -617,13 +622,12 @@ export function MemberDetailSheet({
                           }
                         }}
                         placeholder="e.g. Sales Lead"
-                        aria-invalid={Boolean(profileErrors.job_title)}
                         aria-describedby={
                           profileErrors.job_title
                             ? "member-job-title-error"
                             : undefined
                         }
-                        className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 placeholder:text-ink-muted focus:border-navy-900 focus:outline-none disabled:opacity-60"
+                        className="h-11 sm:h-10"
                       />
                       {profileErrors.job_title && (
                         <p
@@ -642,11 +646,12 @@ export function MemberDetailSheet({
                       >
                         Department
                       </label>
-                      <input
+                      <Input
                         id="member-department"
                         type="text"
                         maxLength={100}
                         value={department}
+                        hasError={Boolean(profileErrors.department)}
                         disabled={anyBusy}
                         onChange={(e) => {
                           profileDirtyRef.current = true;
@@ -659,13 +664,12 @@ export function MemberDetailSheet({
                           }
                         }}
                         placeholder="e.g. Operations"
-                        aria-invalid={Boolean(profileErrors.department)}
                         aria-describedby={
                           profileErrors.department
                             ? "member-department-error"
                             : undefined
                         }
-                        className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 placeholder:text-ink-muted focus:border-navy-900 focus:outline-none disabled:opacity-60"
+                        className="h-11 sm:h-10"
                       />
                       {profileErrors.department && (
                         <p
@@ -684,11 +688,12 @@ export function MemberDetailSheet({
                       >
                         Phone
                       </label>
-                      <input
+                      <Input
                         id="member-phone"
                         type="tel"
                         maxLength={30}
                         value={phone}
+                        hasError={Boolean(profileErrors.phone)}
                         disabled={anyBusy}
                         onChange={(e) => {
                           profileDirtyRef.current = true;
@@ -701,11 +706,10 @@ export function MemberDetailSheet({
                           }
                         }}
                         placeholder="+91 98765 43210"
-                        aria-invalid={Boolean(profileErrors.phone)}
                         aria-describedby={
                           profileErrors.phone ? "member-phone-error" : undefined
                         }
-                        className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 placeholder:text-ink-muted focus:border-navy-900 focus:outline-none disabled:opacity-60"
+                        className="h-11 sm:h-10"
                       />
                       {profileErrors.phone && (
                         <p
@@ -724,7 +728,7 @@ export function MemberDetailSheet({
                       >
                         Employment type
                       </label>
-                      <select
+                      <Select
                         id="member-employment-type"
                         value={employmentType}
                         disabled={anyBusy}
@@ -732,7 +736,7 @@ export function MemberDetailSheet({
                           profileDirtyRef.current = true;
                           setEmploymentType(e.target.value as EmploymentType | "");
                         }}
-                        className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 focus:border-navy-900 focus:outline-none disabled:opacity-60"
+                        className="h-11 sm:h-10"
                       >
                         <option value="">Not specified</option>
                         {EMPLOYMENT_TYPE_OPTIONS.map((opt) => (
@@ -740,7 +744,7 @@ export function MemberDetailSheet({
                             {opt.label}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </div>
                   </div>
 
@@ -753,7 +757,7 @@ export function MemberDetailSheet({
                     >
                       {savingProfile ? (
                         <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                           Saving...
                         </>
                       ) : (
@@ -783,7 +787,7 @@ export function MemberDetailSheet({
                     >
                       Select role for {activeMember.email}
                     </label>
-                    <select
+                    <Select
                       id="member-role-select"
                       value={selectedRole}
                       disabled={anyBusy}
@@ -791,14 +795,14 @@ export function MemberDetailSheet({
                         roleDirtyRef.current = true;
                         setSelectedRole(e.target.value as EditableTeamRole);
                       }}
-                      className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 focus:border-navy-900 focus:outline-none disabled:opacity-60"
+                      className="h-11 sm:h-10"
                     >
                       {allowedEditableRoles.map((option) => (
                         <option key={option} value={option}>
                           {ROLE_LABELS[option]}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                     <p className="text-xs leading-relaxed text-ink-muted">
                       {ROLE_DESCRIPTIONS[selectedRole]}
                     </p>

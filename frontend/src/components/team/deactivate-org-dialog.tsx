@@ -4,6 +4,7 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { AlertTriangle, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 interface DeactivateOrgDialogProps {
   open: boolean;
@@ -93,7 +94,7 @@ export function DeactivateOrgDialog({
                 </span>{" "}
                 to confirm
               </label>
-              <input
+              <Input
                 id="confirm-deactivate-org-name"
                 type="text"
                 autoComplete="off"
@@ -101,7 +102,7 @@ export function DeactivateOrgDialog({
                 disabled={busy}
                 onChange={(e) => setTypedName(e.target.value)}
                 placeholder={organizationName}
-                className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 placeholder:text-ink-muted focus:border-status-crimson focus:outline-none disabled:opacity-60"
+                className="h-11 focus:border-status-crimson focus-visible:outline-status-crimson sm:h-10"
               />
             </div>
 
@@ -122,7 +123,7 @@ export function DeactivateOrgDialog({
               >
                 {busy ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                     Deactivating...
                   </>
                 ) : (
