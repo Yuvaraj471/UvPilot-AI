@@ -2152,7 +2152,12 @@ def _setup_org_and_member(client, monkeypatch, test_db, prefix, role):
     return org_id, owner_headers, member_headers
 
 
-def _create_sample_project_and_task(client, headers, project_name="RBAC Project", task_title="RBAC Task"):
+def _create_sample_project_and_task(
+    client,
+    headers,
+    project_name="RBAC Project",
+    task_title="RBAC Task",
+):
     """Create a project and child task using the supplied organization headers."""
 
     project = client.post(
@@ -2484,9 +2489,7 @@ def test_staff_can_get_task(client, monkeypatch, test_db):
     _, owner_headers, staff_headers = _setup_org_and_member(
         client, monkeypatch, test_db, "staff_get_task", "staff"
     )
-    _, task = _create_sample_project_and_task(
-        client, owner_headers, task_title="Staff Task Detail"
-    )
+    _, task = _create_sample_project_and_task(client, owner_headers, task_title="Staff Task Detail")
 
     response = client.get(
         f"/api/v1/tasks/{task['id']}",
