@@ -4,18 +4,24 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   CreditCard,
+  FileText,
+  Landmark,
   Pencil,
   Send,
+  Wallet,
 } from "lucide-react";
 import { useSession } from "@/components/app/session-context";
 import {
   EmptyBlock,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  PageHeaderSkeleton,
+  PanelSkeleton,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { ConfirmDialog } from "@/components/crm/crm-badges";
 import { CrmPagination } from "@/components/crm/crm-pagination";
@@ -27,12 +33,19 @@ import {
 import { InvoiceFormSheet } from "@/components/finance/invoice-form-sheet";
 import { PaymentDetailSheet } from "@/components/finance/payment-detail-sheet";
 import { PaymentFormSheet } from "@/components/finance/payment-form-sheet";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
+import { StatCard } from "@/components/ui/stat-card";
 import { ApiError, backendApi } from "@/lib/api-client";
 import { formatMoney } from "@/lib/currency";
 import { formatDateTime, formatShortDate } from "@/lib/date-ranges";
 import {
-  calcOutstandingBalance,
+  deriveInvoiceRemainingBalance,
+  getFinancePermissions,
+  isInvoiceEditable,
+  isInvoicePayable,
+} from "@/lib/finance-helpers";
+import {
   formatQuantityDisplay,
   isInvoiceOverdue,
 } from "@/lib/money-math";
@@ -63,11 +76,7 @@ export default function InvoiceDetailPage() {
   const isVerifyingRole = loadingRole || switchingOrg;
   const roleUnavailable = Boolean(roleError || !activeRole);
   const roleReady = Boolean(activeOrg) && !isVerifyingRole && !roleUnavailable;
-  const canModify =
-    roleReady &&
-    (activeRole === "owner" ||
-      activeRole === "admin" ||
-      activeRole === "manager");
+  const { canModify } = getFinancePermissions(activeRole, roleReady);
 
   const [invoice, setInvoice] = React.useState<InvoiceResponse | null>(null);
   const [clients, setClients] = React.useState<ClientResponse[]>([]);
@@ -103,8 +112,10 @@ export default function InvoiceDetailPage() {
   const payAbortRef = React.useRef<AbortController | null>(null);
   const currentOrgIdRef = React.useRef<string | null>(activeOrg?.id ?? null);
   const canModifyRef = React.useRef(canModify);
-  currentOrgIdRef.current = activeOrg?.id ?? null;
-  canModifyRef.current = canModify;
+  React.useEffect(() => {
+    currentOrgIdRef.current = activeOrg?.id ?? null;
+    canModifyRef.current = canModify;
+  });
 
   const loadInvoice = React.useCallback(
     async (orgId: string) => {
@@ -239,14 +250,15 @@ export default function InvoiceDetailPage() {
     void loadPayments(activeOrg.id, paymentsPage);
   }, [activeOrg, roleReady, loadedInvoiceId, paymentsPage, loadPayments]);
 
+  const invoiceClientId = invoice?.client_id ?? null;
   const clientsMap = React.useMemo(() => {
     const map: Record<string, string> = {};
-    if (invoice?.client_id && fallbackClientName) {
-      map[invoice.client_id] = fallbackClientName;
+    if (invoiceClientId && fallbackClientName) {
+      map[invoiceClientId] = fallbackClientName;
     }
     for (const c of clients) map[c.id] = c.name;
     return map;
-  }, [clients, invoice?.client_id, fallbackClientName]);
+  }, [clients, invoiceClientId, fallbackClientName]);
 
   const handleSendInvoice = async () => {
     if (!activeOrg || !invoice || !canModify || invoice.status !== "draft") return;
@@ -280,8 +292,21 @@ export default function InvoiceDetailPage() {
     }
   };
 
-  if (loadingOrgs) {
-    return <LoadingBlock label="Loading invoice details..." />;
+  if (loadingOrgs || isVerifyingRole || loading) {
+    return (
+      <div className="space-y-6">
+        <PageHeaderSkeleton />
+        <div className="grid gap-4 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <PanelSkeleton lines={6} />
+          </div>
+          <div className="lg:col-span-5">
+            <PanelSkeleton lines={5} />
+          </div>
+        </div>
+        <TableSkeleton rows={3} columns={4} />
+      </div>
+    );
   }
 
   if (!activeOrg) {
@@ -293,10 +318,6 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  if (isVerifyingRole) {
-    return <LoadingBlock label="Verifying permissions..." />;
-  }
-
   if (roleUnavailable) {
     return (
       <div className="space-y-4">
@@ -304,7 +325,7 @@ export default function InvoiceDetailPage() {
           href="/app/finance"
           className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-navy-900"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           Back to Invoices
         </Link>
         {roleErrorStatus === 403 ? (
@@ -323,10 +344,6 @@ export default function InvoiceDetailPage() {
         )}
       </div>
     );
-  }
-
-  if (loading) {
-    return <LoadingBlock label="Loading invoice details..." />;
   }
 
   if (error) {
@@ -358,23 +375,29 @@ export default function InvoiceDetailPage() {
 
   if (!invoice) return null;
 
-  const balance = calcOutstandingBalance(invoice.total_amount, invoice.amount_paid);
+  const derivedBalance = deriveInvoiceRemainingBalance(
+    invoice.total_amount,
+    invoice.amount_paid
+  );
+  const balanceDisplay = derivedBalance
+    ? formatMoney(derivedBalance.remaining, invoice.currency)
+    : "Unavailable";
   const overdue = isInvoiceOverdue(invoice.due_date, invoice.status);
-  const isDraft = invoice.status === "draft";
-  const canPay =
-    invoice.status === "sent" || invoice.status === "partially_paid";
+  const isDraft = isInvoiceEditable(invoice.status);
+  const canPay = isInvoicePayable(invoice.status);
   const clientLabel = clientsMap[invoice.client_id] ?? "Customer";
 
   return (
     <div className="space-y-6">
-      <div className="space-y-3">
-        <Link
-          href="/app/finance"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-navy-900"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Invoices
-        </Link>
+      <div className="space-y-3 border-b border-ivory-200 pb-5">
+        <Breadcrumbs
+          className="print:hidden"
+          items={[
+            { label: "Finance", href: "/app/finance" },
+            { label: "Invoices", href: "/app/finance" },
+            { label: invoice.invoice_number },
+          ]}
+        />
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1">
@@ -393,11 +416,17 @@ export default function InvoiceDetailPage() {
               >
                 {clientLabel}
               </Link>
+              <span className="mx-1.5 text-ivory-300" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono text-xs text-ink-muted">
+                {invoice.currency}
+              </span>
             </p>
           </div>
 
           {canModify && (isDraft || canPay) && (
-            <div className="flex w-full flex-col gap-2 sm:w-auto sm:shrink-0 sm:flex-row sm:items-center">
+            <div className="flex w-full flex-col gap-2 print:hidden sm:w-auto sm:shrink-0 sm:flex-row sm:items-center">
               {isDraft && (
                 <>
                   <Button
@@ -405,9 +434,9 @@ export default function InvoiceDetailPage() {
                     variant="outline"
                     size="sm"
                     onClick={() => setEditOpen(true)}
-                    className="h-10 w-full sm:h-9 sm:w-auto"
+                    className="h-11 w-full sm:h-9 sm:w-auto"
                   >
-                    <Pencil className="h-3.5 w-3.5 shrink-0" />
+                    <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     Edit Draft
                   </Button>
                   <Button
@@ -418,9 +447,9 @@ export default function InvoiceDetailPage() {
                       setSendError(null);
                       setSendOpen(true);
                     }}
-                    className="h-10 w-full sm:h-9 sm:w-auto"
+                    className="h-11 w-full sm:h-9 sm:w-auto"
                   >
-                    <Send className="h-3.5 w-3.5 shrink-0" />
+                    <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     Issue Invoice
                   </Button>
                 </>
@@ -431,9 +460,9 @@ export default function InvoiceDetailPage() {
                   variant="default"
                   size="sm"
                   onClick={() => setPaymentFormOpen(true)}
-                  className="h-10 w-full sm:h-9 sm:w-auto"
+                  className="h-11 w-full sm:h-9 sm:w-auto"
                 >
-                  <CreditCard className="h-3.5 w-3.5 shrink-0" />
+                  <CreditCard className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   Record Payment
                 </Button>
               )}
@@ -442,12 +471,62 @@ export default function InvoiceDetailPage() {
         </div>
       </div>
 
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatCard
+          label={`Invoice Total (${invoice.currency})`}
+          value={formatMoney(invoice.total_amount, invoice.currency)}
+          hint={`Subtotal ${formatMoney(invoice.subtotal, invoice.currency)} + tax ${formatMoney(invoice.tax_amount, invoice.currency)}`}
+          icon={FileText}
+          tone="default"
+        />
+        <StatCard
+          label="Amount Paid"
+          value={formatMoney(invoice.amount_paid, invoice.currency)}
+          hint="Backend-reported total of recorded payments"
+          icon={Wallet}
+          tone={derivedBalance?.isSettled ? "sage" : "default"}
+        />
+        <StatCard
+          label="Balance Due (Derived)"
+          value={balanceDisplay}
+          hint={
+            derivedBalance?.isOverpaid
+              ? `Payments exceed total by ${formatMoney(derivedBalance.rawDifference.replace(/^-/, ""), invoice.currency)} — verify records`
+              : derivedBalance
+                ? "Derived as total minus amount paid"
+                : "Total or paid amount could not be validated"
+          }
+          icon={derivedBalance?.isOverpaid ? AlertTriangle : Landmark}
+          tone={
+            derivedBalance?.isOverpaid
+              ? "crimson"
+              : derivedBalance && !derivedBalance.isSettled
+                ? "accent"
+                : "sage"
+          }
+        />
+      </div>
+
+      {derivedBalance?.isOverpaid && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-lg border border-status-crimson/30 bg-status-crimson-soft/75 px-3.5 py-2.5 text-xs text-status-crimson"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            Recorded payments exceed the invoice total. Balance due is clamped
+            to {formatMoney("0.00", invoice.currency)} — review payment history
+            with your finance administrator.
+          </span>
+        </div>
+      )}
+
       {feedback && (
         <div
           role="status"
-          className="flex items-start gap-2 rounded-lg border border-status-sage/25 bg-status-sage-soft/75 px-3.5 py-2.5 text-xs text-status-sage sm:items-center"
+          className="flex items-start gap-2 rounded-lg border border-status-sage/25 bg-status-sage-soft/75 px-3.5 py-2.5 text-xs text-status-sage print:hidden sm:items-center"
         >
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 sm:mt-0" />
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 sm:mt-0" aria-hidden="true" />
           <span className="min-w-0 break-words">{feedback}</span>
         </div>
       )}
@@ -541,9 +620,7 @@ export default function InvoiceDetailPage() {
               </div>
               <div className="flex justify-between gap-2 border-t border-ivory-200 pt-2 text-sm font-semibold text-navy-900">
                 <dt>Balance Due</dt>
-                <dd className="tabular-nums">
-                  {formatMoney(balance, invoice.currency)}
-                </dd>
+                <dd className="tabular-nums">{balanceDisplay}</dd>
               </div>
             </dl>
           </div>
@@ -596,7 +673,7 @@ export default function InvoiceDetailPage() {
             </dl>
           </div>
 
-          <div className="rounded-xl border border-ivory-200 bg-ivory-50/80 p-4 text-xs leading-relaxed text-ink-muted">
+          <div className="rounded-xl border border-ivory-200 bg-ivory-50/80 p-4 text-xs leading-relaxed text-ink-muted print:hidden">
             <p className="font-medium text-navy-900">Available Actions Note</p>
             <p className="mt-1">
               PDF export, email delivery, GST breakdowns, and invoice cancellation
@@ -646,7 +723,7 @@ export default function InvoiceDetailPage() {
         )}
 
         {paymentsLoading ? (
-          <LoadingBlock label="Loading payment history..." />
+          <TableSkeleton rows={3} columns={5} />
         ) : paymentsError ? null : payments.length === 0 ? (
           <EmptyBlock
             title="No payments recorded yet"
@@ -732,14 +809,16 @@ export default function InvoiceDetailPage() {
               ))}
             </div>
 
-            <CrmPagination
-              total={paymentsTotal}
-              page={paymentsPage}
-              pageSize={PAYMENT_PAGE_SIZE}
-              label="payments"
-              disabled={paymentsLoading}
-              onPageChange={(next) => setPaymentsPage(next)}
-            />
+            <div className="print:hidden">
+              <CrmPagination
+                total={paymentsTotal}
+                page={paymentsPage}
+                pageSize={PAYMENT_PAGE_SIZE}
+                label="payments"
+                disabled={paymentsLoading}
+                onPageChange={(next) => setPaymentsPage(next)}
+              />
+            </div>
           </>
         )}
       </section>

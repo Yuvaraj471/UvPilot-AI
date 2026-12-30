@@ -61,10 +61,12 @@ export function PaymentFormSheet({
   const canSubmitRef = React.useRef(canSubmit);
   const defaultInvoiceRef = React.useRef(defaultInvoice);
   const eligibleRef = React.useRef(eligibleInvoices);
-  currentOrgIdRef.current = organizationId;
-  canSubmitRef.current = canSubmit;
-  defaultInvoiceRef.current = defaultInvoice;
-  eligibleRef.current = eligibleInvoices;
+  React.useEffect(() => {
+    currentOrgIdRef.current = organizationId;
+    canSubmitRef.current = canSubmit;
+    defaultInvoiceRef.current = defaultInvoice;
+    eligibleRef.current = eligibleInvoices;
+  });
 
   React.useEffect(() => {
     submitSeqRef.current += 1;

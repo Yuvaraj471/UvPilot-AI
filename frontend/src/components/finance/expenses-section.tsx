@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Ban, Plus, RefreshCw, Search } from "lucide-react";
+import { Ban, CheckCircle2, Plus, Receipt, RefreshCw, Search, Wallet } from "lucide-react";
 import { ConfirmDialog } from "@/components/crm/crm-badges";
 import { CrmPagination } from "@/components/crm/crm-pagination";
 import {
@@ -14,12 +14,18 @@ import {
   EmptyBlock,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { StatCard } from "@/components/ui/stat-card";
 import { ApiError, backendApi } from "@/lib/api-client";
 import { formatMoney } from "@/lib/currency";
 import { formatShortDate } from "@/lib/date-ranges";
+import {
+  getTotalPages,
+  summarizePageAmountsByCurrency,
+} from "@/lib/finance-helpers";
 import {
   EXPENSE_STATUSES,
   type ExpenseResponse,
@@ -85,8 +91,10 @@ export function ExpensesSection({
   const currentOrgIdRef = React.useRef(organizationId);
   const canModifyRef = React.useRef(canModify);
   const prevCanModifyRef = React.useRef(canModify);
-  currentOrgIdRef.current = organizationId;
-  canModifyRef.current = canModify;
+  React.useEffect(() => {
+    currentOrgIdRef.current = organizationId;
+    canModifyRef.current = canModify;
+  });
 
   React.useEffect(() => {
     setSearchInput(search);
@@ -161,9 +169,69 @@ export function ExpensesSection({
   };
 
   const hasFilters = Boolean(search.trim() || categoryFilter.trim() || statusFilter);
+  const totalPages = getTotalPages(total, pageSize);
+
+  const pageStats = React.useMemo(() => {
+    const recorded = expenses.filter((e) => e.status === "recorded");
+    const voidedCount = expenses.length - recorded.length;
+    const recordedTotals = summarizePageAmountsByCurrency(
+      recorded.map((e) => ({ currency: e.currency, amount: e.amount }))
+    );
+    return { recordedCount: recorded.length, voidedCount, recordedTotals };
+  }, [expenses]);
+
+  const recordedValue = pageStats.recordedTotals.singleCurrency
+    ? formatMoney(
+        pageStats.recordedTotals.entries[0].amount,
+        pageStats.recordedTotals.singleCurrency
+      )
+    : pageStats.recordedTotals.entries.length > 1
+      ? `${pageStats.recordedTotals.entries.length} currencies`
+      : "—";
+
+  const recordedHint =
+    pageStats.recordedTotals.entries.length > 1
+      ? `Current page only (voided excluded): ${pageStats.recordedTotals.entries
+          .map((e) => formatMoney(e.amount, e.currency))
+          .join(" · ")}`
+      : "Current page only · voided excluded";
 
   return (
     <div className="space-y-4">
+      {!loading && !error && expenses.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <StatCard
+            label={hasFilters ? "Matching Expenses" : "Total Expenses"}
+            value={total}
+            hint={
+              totalPages > 1
+                ? `Page ${page} of ${totalPages} (${expenses.length} shown)`
+                : "Backend-reported count"
+            }
+            icon={Receipt}
+            tone="default"
+          />
+          <StatCard
+            label="Recorded on This Page"
+            value={pageStats.recordedCount}
+            hint={
+              pageStats.voidedCount > 0
+                ? `${pageStats.voidedCount} voided excluded from totals`
+                : "All items on current page are recorded"
+            }
+            icon={CheckCircle2}
+            tone="sage"
+          />
+          <StatCard
+            label="Page Recorded Total"
+            value={recordedValue}
+            hint={recordedHint}
+            icon={Wallet}
+            tone="default"
+          />
+        </div>
+      )}
+
       <div className="space-y-3 rounded-xl border border-ivory-200 bg-white p-3 sm:p-3.5">
         <form
           onSubmit={(e) => {
@@ -177,19 +245,22 @@ export function ExpensesSection({
           className="flex flex-col gap-2 sm:flex-row"
         >
           <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-            <input
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
+            />
+            <Input
               type="search"
               aria-label="Search expenses by title or description"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search title or description..."
               maxLength={50}
-              className="h-10 w-full min-w-0 rounded-lg border border-ivory-300 bg-ivory-50/40 pr-3 pl-9 text-sm text-navy-900 placeholder:text-ink-muted/70 focus:border-navy-900 focus:bg-white"
+              className="h-11 bg-ivory-50/40 pl-9 focus:bg-white sm:h-10"
             />
           </div>
 
-          <input
+          <Input
             type="text"
             list="exp-filter-cat-list"
             aria-label="Filter expenses by exact category"
@@ -197,7 +268,7 @@ export function ExpensesSection({
             onChange={(e) => setCategoryInput(e.target.value)}
             placeholder="Exact category"
             maxLength={50}
-            className="h-10 w-full min-w-0 rounded-lg border border-ivory-300 bg-ivory-50/40 px-3 text-sm text-navy-900 placeholder:text-ink-muted/70 focus:border-navy-900 focus:bg-white sm:w-[170px] sm:shrink-0"
+            className="h-11 bg-ivory-50/40 focus:bg-white sm:h-10 sm:w-[170px] sm:shrink-0"
           />
           <datalist id="exp-filter-cat-list">
             {categorySuggestions.map((cat) => (
@@ -210,7 +281,7 @@ export function ExpensesSection({
               type="submit"
               variant="default"
               size="sm"
-              className="h-10 flex-1 px-4 sm:flex-none"
+              className="h-11 flex-1 px-4 sm:h-10 sm:flex-none"
             >
               Filter
             </Button>
@@ -224,7 +295,7 @@ export function ExpensesSection({
                   setCategoryInput("");
                   onClearFilters();
                 }}
-                className="h-10 flex-1 sm:flex-none"
+                className="h-11 flex-1 sm:h-10 sm:flex-none"
               >
                 Clear
               </Button>
@@ -243,7 +314,7 @@ export function ExpensesSection({
               aria-pressed={!statusFilter}
               onClick={() => onUpdateParams({ status: null, page: null })}
               className={cn(
-                "shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                "min-h-[38px] shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer motion-reduce:transition-none sm:min-h-0",
                 !statusFilter
                   ? "bg-navy-900 text-ivory-50"
                   : "border border-ivory-200 bg-ivory-50 text-ink-secondary hover:text-navy-900"
@@ -258,7 +329,7 @@ export function ExpensesSection({
                 aria-pressed={statusFilter === s}
                 onClick={() => onUpdateParams({ status: s, page: null })}
                 className={cn(
-                  "shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                  "min-h-[38px] shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer motion-reduce:transition-none sm:min-h-0",
                   statusFilter === s
                     ? "bg-navy-900 text-ivory-50"
                     : "border border-ivory-200 bg-ivory-50 text-ink-secondary hover:text-navy-900"
@@ -276,10 +347,14 @@ export function ExpensesSection({
               size="sm"
               disabled={loading}
               onClick={onRefresh}
-              className="h-10 flex-1 sm:h-9 sm:flex-none"
+              className="h-11 flex-1 sm:h-9 sm:flex-none"
             >
               <RefreshCw
-                className={cn("h-3.5 w-3.5 shrink-0", loading && "animate-spin")}
+                aria-hidden="true"
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0 motion-reduce:animate-none",
+                  loading && "animate-spin"
+                )}
               />
               Refresh
             </Button>
@@ -292,9 +367,9 @@ export function ExpensesSection({
                   setEditingExpense(null);
                   setSheetOpen(true);
                 }}
-                className="h-10 flex-1 sm:h-9 sm:flex-none"
+                className="h-11 flex-1 sm:h-9 sm:flex-none"
               >
-                <Plus className="h-4 w-4 shrink-0" />
+                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                 New Expense
               </Button>
             )}
@@ -314,7 +389,7 @@ export function ExpensesSection({
         ))}
 
       {loading ? (
-        <LoadingBlock label="Loading expenses..." />
+        <TableSkeleton rows={5} columns={6} />
       ) : error ? null : expenses.length === 0 ? (
         <EmptyBlock
           title={

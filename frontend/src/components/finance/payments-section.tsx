@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Plus, RefreshCw } from "lucide-react";
+import { CreditCard, ListChecks, Plus, RefreshCw, Wallet } from "lucide-react";
 import { CrmPagination } from "@/components/crm/crm-pagination";
 import {
   PAYMENT_METHOD_LABELS,
@@ -14,11 +14,17 @@ import {
   EmptyBlock,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
+import { StatCard } from "@/components/ui/stat-card";
 import { formatMoney } from "@/lib/currency";
 import { formatShortDate } from "@/lib/date-ranges";
+import {
+  getTotalPages,
+  summarizePageAmountsByCurrency,
+} from "@/lib/finance-helpers";
 import {
   PAYMENT_METHODS,
   type InvoiceResponse,
@@ -94,13 +100,71 @@ export function PaymentsSection({
 
   const noEligibleInvoices = invoicesLoaded && eligibleInvoices.length === 0;
   const hasFilters = Boolean(invoiceFilter || methodFilter);
+  const totalPages = getTotalPages(total, pageSize);
+
+  const pageSummary = React.useMemo(
+    () =>
+      summarizePageAmountsByCurrency(
+        payments.map((pay) => ({
+          currency: invoicesMap[pay.invoice_id]?.currency ?? null,
+          amount: pay.amount,
+        }))
+      ),
+    [payments, invoicesMap]
+  );
+
+  const paymentTotalValue = pageSummary.singleCurrency
+    ? formatMoney(pageSummary.entries[0].amount, pageSummary.singleCurrency)
+    : pageSummary.entries.length > 1
+      ? `${pageSummary.entries.length} currencies`
+      : pageSummary.hasUnresolvedCurrency
+        ? "Pending currency"
+        : "—";
+
+  const paymentTotalHint = pageSummary.hasUnresolvedCurrency
+    ? `${pageSummary.unresolvedCount} payment${pageSummary.unresolvedCount === 1 ? "" : "s"} awaiting invoice currency`
+    : pageSummary.entries.length > 1
+      ? `Current page only: ${pageSummary.entries
+          .map((e) => formatMoney(e.amount, e.currency))
+          .join(" · ")}`
+      : "Current page only · no conversion";
 
   return (
     <div className="space-y-4">
+      {!loading && !error && payments.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <StatCard
+            label={hasFilters ? "Matching Payments" : "Total Payments"}
+            value={total}
+            hint={
+              totalPages > 1
+                ? `Page ${page} of ${totalPages}`
+                : "Backend-reported count"
+            }
+            icon={CreditCard}
+            tone="default"
+          />
+          <StatCard
+            label="Shown on This Page"
+            value={payments.length}
+            hint="Immutable recorded payment entries"
+            icon={ListChecks}
+            tone="sage"
+          />
+          <StatCard
+            label="Page Payment Total"
+            value={paymentTotalValue}
+            hint={paymentTotalHint}
+            icon={Wallet}
+            tone="default"
+          />
+        </div>
+      )}
+
       <div className="space-y-3 rounded-xl border border-ivory-200 bg-white p-3 sm:p-3.5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="w-full min-w-0 sm:max-w-xs">
-            <select
+            <Select
               aria-label="Filter payments by invoice"
               value={invoiceFilter}
               onChange={(e) =>
@@ -109,7 +173,7 @@ export function PaymentsSection({
                   page: null,
                 })
               }
-              className="h-10 w-full min-w-0 rounded-lg border border-ivory-300 bg-ivory-50/40 px-3 text-sm text-navy-900 focus:border-navy-900 focus:bg-white"
+              className="h-11 bg-ivory-50/40 focus:bg-white sm:h-10"
             >
               <option value="">All invoices</option>
               {invoiceFilter && !invoicesLookup.some((i) => i.id === invoiceFilter) && (
@@ -122,7 +186,7 @@ export function PaymentsSection({
                   {inv.invoice_number}
                 </option>
               ))}
-            </select>
+            </Select>
             {invoicesHasMore && (
               <p className="mt-1 text-[11px] text-ink-muted">
                 Showing the latest 100 invoices.
@@ -137,7 +201,7 @@ export function PaymentsSection({
                 variant="outline"
                 size="sm"
                 onClick={onClearFilters}
-                className="h-10 flex-1 sm:h-9 sm:flex-none"
+                className="h-11 flex-1 sm:h-9 sm:flex-none"
               >
                 Clear
               </Button>
@@ -148,10 +212,14 @@ export function PaymentsSection({
               size="sm"
               disabled={loading}
               onClick={onRefresh}
-              className="h-10 flex-1 sm:h-9 sm:flex-none"
+              className="h-11 flex-1 sm:h-9 sm:flex-none"
             >
               <RefreshCw
-                className={cn("h-3.5 w-3.5 shrink-0", loading && "animate-spin")}
+                aria-hidden="true"
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0 motion-reduce:animate-none",
+                  loading && "animate-spin"
+                )}
               />
               Refresh
             </Button>
@@ -162,9 +230,9 @@ export function PaymentsSection({
                 size="sm"
                 disabled={noEligibleInvoices}
                 onClick={() => setFormOpen(true)}
-                className="h-10 flex-1 sm:h-9 sm:flex-none"
+                className="h-11 flex-1 sm:h-9 sm:flex-none"
               >
-                <Plus className="h-4 w-4 shrink-0" />
+                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Record Payment
               </Button>
             )}
@@ -181,7 +249,7 @@ export function PaymentsSection({
             aria-pressed={!methodFilter}
             onClick={() => onUpdateParams({ payment_method: null, page: null })}
             className={cn(
-              "shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+              "min-h-[38px] shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer motion-reduce:transition-none sm:min-h-0",
               !methodFilter
                 ? "bg-navy-900 text-ivory-50"
                 : "border border-ivory-200 bg-ivory-50 text-ink-secondary hover:text-navy-900"
@@ -196,7 +264,7 @@ export function PaymentsSection({
               aria-pressed={methodFilter === m}
               onClick={() => onUpdateParams({ payment_method: m, page: null })}
               className={cn(
-                "shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                "min-h-[38px] shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer motion-reduce:transition-none sm:min-h-0",
                 methodFilter === m
                   ? "bg-navy-900 text-ivory-50"
                   : "border border-ivory-200 bg-ivory-50 text-ink-secondary hover:text-navy-900"
@@ -220,7 +288,7 @@ export function PaymentsSection({
         ))}
 
       {loading ? (
-        <LoadingBlock label="Loading payments..." />
+        <TableSkeleton rows={5} columns={6} />
       ) : error ? null : payments.length === 0 ? (
         <EmptyBlock
           title={

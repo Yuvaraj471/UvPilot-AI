@@ -7,69 +7,43 @@ import { useSession } from "@/components/app/session-context";
 import {
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  PanelSkeleton,
 } from "@/components/app/state-blocks";
 import { ExpensesSection } from "@/components/finance/expenses-section";
 import { InvoicesSection } from "@/components/finance/invoices-section";
 import { PaymentsSection } from "@/components/finance/payments-section";
 import { ApiError, backendApi } from "@/lib/api-client";
+import {
+  buildExpenseListParams,
+  buildInvoiceListParams,
+  buildPaymentListParams,
+  getFinancePermissions,
+  parseExpenseStatus,
+  parseFinancePage,
+  parseFinanceTab,
+  parseFinanceUuid,
+  parseInvoiceStatus,
+  parsePaymentMethod,
+  type FinanceTab,
+} from "@/lib/finance-helpers";
 import type { MemberRole } from "@/types/api";
 import type { ClientListResponse, ClientResponse } from "@/types/crm";
-import {
-  EXPENSE_STATUSES,
-  INVOICE_STATUSES,
-  PAYMENT_METHODS,
-  type ExpenseListResponse,
-  type ExpenseResponse,
-  type ExpenseStatus,
-  type InvoiceListResponse,
-  type InvoiceResponse,
-  type InvoiceStatus,
-  type PaymentListResponse,
-  type PaymentMethod,
-  type PaymentResponse,
+import type {
+  ExpenseListResponse,
+  ExpenseResponse,
+  ExpenseStatus,
+  InvoiceListResponse,
+  InvoiceResponse,
+  InvoiceStatus,
+  PaymentListResponse,
+  PaymentMethod,
+  PaymentResponse,
 } from "@/types/finance";
 import type { ProjectListResponse, ProjectResponse } from "@/types/projects";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 20;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-type FinanceTab = "invoices" | "expenses" | "payments";
-
-function parseTab(raw: string | null): FinanceTab {
-  if (raw === "expenses") return "expenses";
-  if (raw === "payments") return "payments";
-  return "invoices";
-}
-
-function parseInvoiceStatus(raw: string | null): InvoiceStatus | "" {
-  return raw && (INVOICE_STATUSES as readonly string[]).includes(raw)
-    ? (raw as InvoiceStatus)
-    : "";
-}
-
-function parseExpenseStatus(raw: string | null): ExpenseStatus | "" {
-  return raw && (EXPENSE_STATUSES as readonly string[]).includes(raw)
-    ? (raw as ExpenseStatus)
-    : "";
-}
-
-function parsePaymentMethod(raw: string | null): PaymentMethod | "" {
-  return raw && (PAYMENT_METHODS as readonly string[]).includes(raw)
-    ? (raw as PaymentMethod)
-    : "";
-}
-
-function parseUuid(raw: string | null): string {
-  return raw && UUID_PATTERN.test(raw) ? raw : "";
-}
-
-function parsePage(raw: string | null): number {
-  const n = Number.parseInt(raw ?? "1", 10);
-  return Number.isFinite(n) && n >= 1 ? n : 1;
-}
+const FINANCE_TABS: readonly FinanceTab[] = ["invoices", "expenses", "payments"];
 
 interface FinanceWorkspaceProps {
   organizationId: string;
@@ -91,11 +65,15 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
   const isVerifyingRole = loadingRole || switchingOrg;
   const roleUnavailable = Boolean(roleError || !role);
   const roleReady = !isVerifyingRole && !roleUnavailable;
-  const canModify =
-    roleReady && (role === "owner" || role === "admin" || role === "manager");
+  const { canModify } = getFinancePermissions(role, roleReady);
+  const tabRefs = React.useRef<Record<FinanceTab, HTMLButtonElement | null>>({
+    invoices: null,
+    expenses: null,
+    payments: null,
+  });
 
   // URL state
-  const tab = parseTab(searchParams.get("tab"));
+  const tab = parseFinanceTab(searchParams.get("tab"));
   const search = searchParams.get("search") ?? "";
   const categoryFilter =
     tab === "expenses" ? searchParams.get("category") ?? "" : "";
@@ -104,12 +82,12 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
   const expenseStatusFilter =
     tab === "expenses" ? parseExpenseStatus(searchParams.get("status")) : "";
   const clientFilter =
-    tab === "invoices" ? parseUuid(searchParams.get("client_id")) : "";
+    tab === "invoices" ? parseFinanceUuid(searchParams.get("client_id")) : "";
   const invoiceFilter =
-    tab === "payments" ? parseUuid(searchParams.get("invoice_id")) : "";
+    tab === "payments" ? parseFinanceUuid(searchParams.get("invoice_id")) : "";
   const methodFilter =
     tab === "payments" ? parsePaymentMethod(searchParams.get("payment_method")) : "";
-  const page = parsePage(searchParams.get("page"));
+  const page = parseFinancePage(searchParams.get("page"));
 
   // Lookups
   const [clients, setClients] = React.useState<ClientResponse[]>([]);
@@ -328,16 +306,16 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
       setInvoicesErrorStatus(null);
 
       try {
-        const params = new URLSearchParams({
-          skip: String((opts.page - 1) * PAGE_SIZE),
-          limit: String(PAGE_SIZE),
+        const query = buildInvoiceListParams({
+          page: opts.page,
+          pageSize: PAGE_SIZE,
+          search: opts.search,
+          status: opts.status,
+          clientId: opts.clientId,
         });
-        if (opts.search.trim()) params.set("search", opts.search.trim());
-        if (opts.status) params.set("status", opts.status);
-        if (opts.clientId) params.set("client_id", opts.clientId);
 
         const res = await backendApi<InvoiceListResponse>(
-          `/invoices?${params.toString()}`,
+          `/invoices?${query}`,
           { organizationId: orgId, signal: controller.signal }
         );
         if (controller.signal.aborted || reqId !== invoicesReqRef.current) return;
@@ -379,16 +357,16 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
       setExpensesErrorStatus(null);
 
       try {
-        const params = new URLSearchParams({
-          skip: String((opts.page - 1) * PAGE_SIZE),
-          limit: String(PAGE_SIZE),
+        const query = buildExpenseListParams({
+          page: opts.page,
+          pageSize: PAGE_SIZE,
+          search: opts.search,
+          category: opts.category,
+          status: opts.status,
         });
-        if (opts.search.trim()) params.set("search", opts.search.trim());
-        if (opts.category.trim()) params.set("category", opts.category.trim());
-        if (opts.status) params.set("status", opts.status);
 
         const res = await backendApi<ExpenseListResponse>(
-          `/expenses?${params.toString()}`,
+          `/expenses?${query}`,
           { organizationId: orgId, signal: controller.signal }
         );
         if (controller.signal.aborted || reqId !== expensesReqRef.current) return;
@@ -429,15 +407,15 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
       setPaymentsErrorStatus(null);
 
       try {
-        const params = new URLSearchParams({
-          skip: String((opts.page - 1) * PAGE_SIZE),
-          limit: String(PAGE_SIZE),
+        const query = buildPaymentListParams({
+          page: opts.page,
+          pageSize: PAGE_SIZE,
+          invoiceId: opts.invoiceId,
+          method: opts.method,
         });
-        if (opts.invoiceId) params.set("invoice_id", opts.invoiceId);
-        if (opts.method) params.set("payment_method", opts.method);
 
         const res = await backendApi<PaymentListResponse>(
-          `/payments?${params.toString()}`,
+          `/payments?${query}`,
           { organizationId: orgId, signal: controller.signal }
         );
         if (controller.signal.aborted || reqId !== paymentsReqRef.current) return;
@@ -634,7 +612,7 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
   ]);
 
   if (isVerifyingRole) {
-    return <LoadingBlock label="Verifying permissions..." />;
+    return <PanelSkeleton lines={5} />;
   }
 
   if (roleUnavailable) {
@@ -653,6 +631,25 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
       />
     );
   }
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const idx = FINANCE_TABS.indexOf(tab);
+    let nextTab: FinanceTab | null = null;
+    if (event.key === "ArrowRight") {
+      nextTab = FINANCE_TABS[(idx + 1) % FINANCE_TABS.length];
+    } else if (event.key === "ArrowLeft") {
+      nextTab =
+        FINANCE_TABS[(idx - 1 + FINANCE_TABS.length) % FINANCE_TABS.length];
+    } else if (event.key === "Home") {
+      nextTab = FINANCE_TABS[0];
+    } else if (event.key === "End") {
+      nextTab = FINANCE_TABS[FINANCE_TABS.length - 1];
+    }
+    if (!nextTab) return;
+    event.preventDefault();
+    handleTabChange(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  };
 
   return (
     <div className="space-y-5">
@@ -674,18 +671,25 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
           return (
             <button
               key={item.id}
+              ref={(el) => {
+                tabRefs.current[item.id] = el;
+              }}
+              id={`tab-finance-${item.id}`}
               type="button"
               role="tab"
+              tabIndex={active ? 0 : -1}
               aria-selected={active}
+              aria-controls={`panel-finance-${item.id}`}
               onClick={() => handleTabChange(item.id)}
+              onKeyDown={handleTabKeyDown}
               className={cn(
-                "inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium transition-colors cursor-pointer sm:px-4",
+                "inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-orange motion-reduce:transition-none sm:min-h-[36px] sm:px-4",
                 active
                   ? "bg-navy-900 text-ivory-50"
                   : "text-ink-secondary hover:text-navy-900"
               )}
             >
-              <Icon className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
+              <Icon className="hidden h-3.5 w-3.5 shrink-0 sm:block" aria-hidden="true" />
               <span>{item.label}</span>
             </button>
           );
@@ -711,6 +715,11 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
       )}
 
       {tab === "invoices" && (
+        <div
+          id="panel-finance-invoices"
+          role="tabpanel"
+          aria-labelledby="tab-finance-invoices"
+        >
         <InvoicesSection
           organizationId={organizationId}
           canModify={canModify}
@@ -748,9 +757,15 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
             });
           }}
         />
+        </div>
       )}
 
       {tab === "expenses" && (
+        <div
+          id="panel-finance-expenses"
+          role="tabpanel"
+          aria-labelledby="tab-finance-expenses"
+        >
         <ExpensesSection
           organizationId={organizationId}
           canModify={canModify}
@@ -787,9 +802,15 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
             });
           }}
         />
+        </div>
       )}
 
       {tab === "payments" && (
+        <div
+          id="panel-finance-payments"
+          role="tabpanel"
+          aria-labelledby="tab-finance-payments"
+        >
         <PaymentsSection
           organizationId={organizationId}
           canModify={canModify}
@@ -825,6 +846,7 @@ export function FinanceWorkspace({ organizationId, role }: FinanceWorkspaceProps
             });
           }}
         />
+        </div>
       )}
     </div>
   );

@@ -2,7 +2,15 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Plus, RefreshCw, Search } from "lucide-react";
+import {
+  AlertTriangle,
+  FileText,
+  Landmark,
+  Plus,
+  RefreshCw,
+  Search,
+  Wallet,
+} from "lucide-react";
 import { CrmPagination } from "@/components/crm/crm-pagination";
 import {
   DerivedOverdueBadge,
@@ -14,11 +22,18 @@ import {
   EmptyBlock,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { StatCard } from "@/components/ui/stat-card";
 import { formatMoney } from "@/lib/currency";
 import { formatShortDate } from "@/lib/date-ranges";
+import {
+  getTotalPages,
+  summarizePageAmountsByCurrency,
+} from "@/lib/finance-helpers";
 import { calcOutstandingBalance, isInvoiceOverdue } from "@/lib/money-math";
 import type { ClientResponse } from "@/types/crm";
 import {
@@ -90,9 +105,105 @@ export function InvoicesSection({
 
   const hasFilters = Boolean(search.trim() || statusFilter || clientFilter);
   const noClientsForInvoice = clientsLoaded && clients.length === 0;
+  const totalPages = getTotalPages(total, pageSize);
+
+  const pageStats = React.useMemo(() => {
+    const openCount = invoices.filter(
+      (inv) => inv.status === "sent" || inv.status === "partially_paid"
+    ).length;
+    const overdueCount = invoices.filter((inv) =>
+      isInvoiceOverdue(inv.due_date, inv.status)
+    ).length;
+    const billed = summarizePageAmountsByCurrency(
+      invoices.map((inv) => ({ currency: inv.currency, amount: inv.total_amount }))
+    );
+    const due = summarizePageAmountsByCurrency(
+      invoices.map((inv) => ({
+        currency: inv.currency,
+        amount: calcOutstandingBalance(inv.total_amount, inv.amount_paid),
+      }))
+    );
+    return { openCount, overdueCount, billed, due };
+  }, [invoices]);
+
+  const formatSummaryValue = (
+    summary: ReturnType<typeof summarizePageAmountsByCurrency>
+  ): string => {
+    if (summary.singleCurrency) {
+      return formatMoney(summary.entries[0].amount, summary.singleCurrency);
+    }
+    if (summary.entries.length > 1) {
+      return `${summary.entries.length} currencies`;
+    }
+    return "—";
+  };
+
+  const formatSummaryHint = (
+    summary: ReturnType<typeof summarizePageAmountsByCurrency>,
+    scopeNote: string
+  ): string => {
+    if (summary.entries.length > 1) {
+      const breakdown = summary.entries
+        .map((e) => formatMoney(e.amount, e.currency))
+        .join(" · ");
+      return `${scopeNote}: ${breakdown}`;
+    }
+    return scopeNote;
+  };
 
   return (
     <div className="space-y-4">
+      {!loading && !error && invoices.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label={hasFilters ? "Matching Invoices" : "Total Invoices"}
+            value={total}
+            hint={
+              totalPages > 1
+                ? `Page ${page} of ${totalPages} (${invoices.length} shown)`
+                : "Backend-reported count"
+            }
+            icon={FileText}
+            tone="default"
+          />
+          <StatCard
+            label="Open on This Page"
+            value={pageStats.openCount}
+            hint={
+              pageStats.overdueCount > 0
+                ? `${pageStats.overdueCount} past due date (derived)`
+                : "Sent or partially paid on current page"
+            }
+            icon={AlertTriangle}
+            tone={pageStats.overdueCount > 0 ? "amber" : "default"}
+          />
+          <StatCard
+            label="Page Billed Total"
+            value={formatSummaryValue(pageStats.billed)}
+            hint={formatSummaryHint(
+              pageStats.billed,
+              "Current page only · no conversion"
+            )}
+            icon={Wallet}
+            tone="default"
+          />
+          <StatCard
+            label="Page Balance Due"
+            value={formatSummaryValue(pageStats.due)}
+            hint={formatSummaryHint(
+              pageStats.due,
+              "Current page only · derived balance"
+            )}
+            icon={Landmark}
+            tone={
+              pageStats.due.entries.some((e) => Number(e.amount) > 0)
+                ? "accent"
+                : "sage"
+            }
+          />
+        </div>
+      )}
+
       {/* Toolbar */}
       <div className="space-y-3 rounded-xl border border-ivory-200 bg-white p-3 sm:p-3.5">
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -107,15 +218,18 @@ export function InvoicesSection({
             className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row"
           >
             <div className="relative min-w-0 flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-              <input
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
+              />
+              <Input
                 type="search"
                 aria-label="Search invoices by invoice number"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search by invoice number (e.g. INV-2026...)"
                 maxLength={50}
-                className="h-10 w-full min-w-0 rounded-lg border border-ivory-300 bg-ivory-50/40 pr-3 pl-9 text-sm text-navy-900 placeholder:text-ink-muted/70 focus:border-navy-900 focus:bg-white"
+                className="h-11 bg-ivory-50/40 pl-9 focus:bg-white sm:h-10"
               />
             </div>
             <div className="flex w-full items-center gap-2 sm:w-auto">
@@ -123,7 +237,7 @@ export function InvoicesSection({
                 type="submit"
                 variant="default"
                 size="sm"
-                className="h-10 flex-1 px-4 sm:flex-none"
+                className="h-11 flex-1 px-4 sm:h-10 sm:flex-none"
               >
                 Search
               </Button>
@@ -136,7 +250,7 @@ export function InvoicesSection({
                     setSearchInput("");
                     onClearFilters();
                   }}
-                  className="h-10 flex-1 sm:flex-none"
+                  className="h-11 flex-1 sm:h-10 sm:flex-none"
                 >
                   Clear
                 </Button>
@@ -144,31 +258,30 @@ export function InvoicesSection({
             </div>
           </form>
 
-          <div className="w-full min-w-0 sm:w-[210px] sm:shrink-0">
-            <select
-              aria-label="Filter invoices by customer"
-              value={clientFilter}
-              onChange={(e) =>
-                onUpdateParams({
-                  client_id: e.target.value || null,
-                  page: null,
-                })
-              }
-              className="h-10 w-full min-w-0 rounded-lg border border-ivory-300 bg-ivory-50/40 px-3 text-sm text-navy-900 focus:border-navy-900 focus:bg-white"
-            >
-              <option value="">All customers</option>
-              {clientFilter && !clients.some((c) => c.id === clientFilter) && (
-                <option value={clientFilter}>
-                  {clientsMap[clientFilter] ?? "Selected customer"}
-                </option>
-              )}
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <Select
+            aria-label="Filter invoices by customer"
+            value={clientFilter}
+            onChange={(e) =>
+              onUpdateParams({
+                client_id: e.target.value || null,
+                page: null,
+              })
+            }
+            wrapperClassName="w-full min-w-0 sm:w-[210px] sm:shrink-0"
+            className="h-11 bg-ivory-50/40 focus:bg-white sm:h-10"
+          >
+            <option value="">All customers</option>
+            {clientFilter && !clients.some((c) => c.id === clientFilter) && (
+              <option value={clientFilter}>
+                {clientsMap[clientFilter] ?? "Selected customer"}
+              </option>
+            )}
+            {clients.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </Select>
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -182,7 +295,7 @@ export function InvoicesSection({
               aria-pressed={!statusFilter}
               onClick={() => onUpdateParams({ status: null, page: null })}
               className={cn(
-                "shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                "min-h-[38px] shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer motion-reduce:transition-none sm:min-h-0",
                 !statusFilter
                   ? "bg-navy-900 text-ivory-50"
                   : "border border-ivory-200 bg-ivory-50 text-ink-secondary hover:text-navy-900"
@@ -197,7 +310,7 @@ export function InvoicesSection({
                 aria-pressed={statusFilter === s}
                 onClick={() => onUpdateParams({ status: s, page: null })}
                 className={cn(
-                  "shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                  "min-h-[38px] shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer motion-reduce:transition-none sm:min-h-0",
                   statusFilter === s
                     ? "bg-navy-900 text-ivory-50"
                     : "border border-ivory-200 bg-ivory-50 text-ink-secondary hover:text-navy-900"
@@ -215,10 +328,14 @@ export function InvoicesSection({
               size="sm"
               disabled={loading}
               onClick={onRefresh}
-              className="h-10 flex-1 sm:h-9 sm:flex-none"
+              className="h-11 flex-1 sm:h-9 sm:flex-none"
             >
               <RefreshCw
-                className={cn("h-3.5 w-3.5 shrink-0", loading && "animate-spin")}
+                aria-hidden="true"
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0 motion-reduce:animate-none",
+                  loading && "animate-spin"
+                )}
               />
               Refresh
             </Button>
@@ -229,9 +346,9 @@ export function InvoicesSection({
                 size="sm"
                 disabled={noClientsForInvoice}
                 onClick={() => setSheetOpen(true)}
-                className="h-10 flex-1 sm:h-9 sm:flex-none"
+                className="h-11 flex-1 sm:h-9 sm:flex-none"
               >
-                <Plus className="h-4 w-4 shrink-0" />
+                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                 New Invoice
               </Button>
             )}
@@ -251,7 +368,7 @@ export function InvoicesSection({
         ))}
 
       {loading ? (
-        <LoadingBlock label="Loading invoices..." />
+        <TableSkeleton rows={5} columns={6} />
       ) : error ? null : invoices.length === 0 ? (
         <EmptyBlock
           title={

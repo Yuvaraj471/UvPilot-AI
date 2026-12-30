@@ -95,10 +95,12 @@ export function InvoiceFormSheet({
   const canSubmitRef = React.useRef(canSubmit);
   const invoiceRef = React.useRef(invoice);
   const clientsRef = React.useRef(clients);
-  currentOrgIdRef.current = organizationId;
-  canSubmitRef.current = canSubmit;
-  invoiceRef.current = invoice;
-  clientsRef.current = clients;
+  React.useEffect(() => {
+    currentOrgIdRef.current = organizationId;
+    canSubmitRef.current = canSubmit;
+    invoiceRef.current = invoice;
+    clientsRef.current = clients;
+  });
 
   React.useEffect(() => {
     submitSeqRef.current += 1;

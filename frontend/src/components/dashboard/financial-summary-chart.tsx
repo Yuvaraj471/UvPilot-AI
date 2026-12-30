@@ -12,6 +12,7 @@ import {
 } from "recharts";
 import { EmptyBlock } from "@/components/app/state-blocks";
 import { formatMoney, formatMoneyCompact, parseDecimalAmount } from "@/lib/currency";
+import { buildFinancialChartAriaSummary } from "@/lib/finance-helpers";
 import type { FinancialMetric } from "@/types/dashboard";
 import { cn } from "@/lib/utils";
 
@@ -39,7 +40,7 @@ export function FinancialSummaryChart({
 
   if (loading && metrics.length === 0) {
     return (
-      <div className="h-[340px] animate-pulse rounded-xl border border-ivory-200 bg-white p-5">
+      <div className="h-[340px] animate-pulse rounded-xl border border-ivory-200 bg-white p-5 motion-reduce:animate-none">
         <div className="h-4 w-40 rounded bg-ivory-200" />
         <div className="mt-6 h-[220px] rounded-lg bg-ivory-100" />
       </div>
@@ -105,7 +106,7 @@ export function FinancialSummaryChart({
                   aria-pressed={isSelected}
                   onClick={() => onSelectCurrency(code)}
                   className={cn(
-                    "rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                    "min-h-[36px] rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer motion-reduce:transition-none sm:min-h-0",
                     isSelected
                       ? "bg-navy-900 text-ivory-50"
                       : "text-ink-muted hover:text-navy-900"
@@ -128,7 +129,11 @@ export function FinancialSummaryChart({
         </div>
       ) : (
         <div className="mt-5 flex flex-1 flex-col justify-between gap-4">
-          <div className="h-[220px] w-full sm:h-[240px]">
+          <div
+            role="img"
+            aria-label={buildFinancialChartAriaSummary(activeMetric, formatMoney)}
+            className="h-[220px] w-full sm:h-[240px]"
+          >
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={chartData}

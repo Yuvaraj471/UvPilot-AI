@@ -76,10 +76,12 @@ export function ExpenseFormSheet({
   const canSubmitRef = React.useRef(canSubmit);
   const readOnlyRef = React.useRef(readOnly);
   const expenseRef = React.useRef(expense);
-  currentOrgIdRef.current = organizationId;
-  canSubmitRef.current = canSubmit;
-  readOnlyRef.current = readOnly;
-  expenseRef.current = expense;
+  React.useEffect(() => {
+    currentOrgIdRef.current = organizationId;
+    canSubmitRef.current = canSubmit;
+    readOnlyRef.current = readOnly;
+    expenseRef.current = expense;
+  });
 
   React.useEffect(() => {
     submitSeqRef.current += 1;
