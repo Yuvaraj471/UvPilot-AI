@@ -5,9 +5,11 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Pencil,
   Plus,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { useSession } from "@/components/app/session-context";
@@ -15,6 +17,8 @@ import {
   ErrorBlock,
   ForbiddenBlock,
   LoadingBlock,
+  PageHeaderSkeleton,
+  PanelSkeleton,
 } from "@/components/app/state-blocks";
 import { ConfirmDialog } from "@/components/crm/crm-badges";
 import {
@@ -27,9 +31,12 @@ import {
   ProjectTasksPanel,
   type TaskSummarySnapshot,
 } from "@/components/projects/project-tasks-panel";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 import { ApiError, backendApi } from "@/lib/api-client";
 import { formatDateTime, formatShortDate } from "@/lib/date-ranges";
+import { computeTaskProgress } from "@/lib/projects-helpers";
 import type { TeamMemberListResponse, TeamMemberResponse } from "@/types/api";
 import type { ClientListResponse, ClientResponse } from "@/types/crm";
 import {
@@ -41,6 +48,7 @@ import {
 export default function ProjectDetailPage() {
   const params = useParams<{ projectId: string }>();
   const router = useRouter();
+  const { toast } = useToast();
   const projectId = params.projectId;
 
   const {
@@ -93,8 +101,10 @@ export default function ProjectDetailPage() {
   const deleteProjectSeqRef = React.useRef(0);
   const currentOrgIdRef = React.useRef<string | null>(activeOrg?.id ?? null);
   const canDeleteRef = React.useRef(canDelete);
-  currentOrgIdRef.current = activeOrg?.id ?? null;
-  canDeleteRef.current = canDelete;
+  React.useEffect(() => {
+    currentOrgIdRef.current = activeOrg?.id ?? null;
+    canDeleteRef.current = canDelete;
+  });
 
   const loadProject = React.useCallback(
     async (orgId: string) => {
@@ -202,14 +212,15 @@ export default function ProjectDetailPage() {
     return () => abortRef.current?.abort();
   }, [activeOrg, roleReady, loadProject]);
 
+  const projectClientId = project?.client_id ?? null;
   const clientsMap = React.useMemo(() => {
     const map: Record<string, string> = {};
-    if (project?.client_id && fallbackClientName) {
-      map[project.client_id] = fallbackClientName;
+    if (projectClientId && fallbackClientName) {
+      map[projectClientId] = fallbackClientName;
     }
     for (const c of clients) map[c.id] = c.name;
     return map;
-  }, [clients, project?.client_id, fallbackClientName]);
+  }, [clients, projectClientId, fallbackClientName]);
 
   const projectsMap = React.useMemo(() => {
     const map: Record<string, string> = {};
@@ -304,7 +315,19 @@ export default function ProjectDetailPage() {
   }
 
   if (loading) {
-    return <LoadingBlock label="Loading project details..." />;
+    return (
+      <div className="space-y-6">
+        <PageHeaderSkeleton />
+        <div className="grid gap-4 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <PanelSkeleton lines={6} />
+          </div>
+          <div className="lg:col-span-5">
+            <PanelSkeleton lines={5} />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (error) {
@@ -339,17 +362,29 @@ export default function ProjectDetailPage() {
   const clientLabel = project.client_id
     ? clientsMap[project.client_id] ?? "Customer"
     : null;
+  const taskProgress = taskSummary
+    ? computeTaskProgress(taskSummary.statusCounts, taskSummary.total)
+    : null;
 
   return (
     <div className="space-y-6">
       <div className="space-y-3">
-        <Link
-          href="/app/projects"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-navy-900"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Projects
-        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Breadcrumbs
+            items={[
+              { label: "Workspace", href: "/app" },
+              { label: "Projects & Tasks", href: "/app/projects" },
+              { label: project.name },
+            ]}
+          />
+          <Link
+            href="/app/projects"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-navy-900"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Back to Projects
+          </Link>
+        </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1">
@@ -513,6 +548,31 @@ export default function ProjectDetailPage() {
                     {taskSummary.total}
                   </span>
                 </div>
+                {taskProgress && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-ink-muted">
+                        Completion ({taskProgress.completed} / {taskProgress.activeTotal} active)
+                      </span>
+                      <span className="font-semibold text-status-sage tabular-nums">
+                        {taskProgress.percent}%
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-valuenow={taskProgress.percent}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-label="Project task completion"
+                      className="h-2 w-full overflow-hidden rounded-full bg-ivory-200/80"
+                    >
+                      <div
+                        className="h-full rounded-full bg-status-sage transition-all duration-300 motion-reduce:transition-none"
+                        style={{ width: `${taskProgress.percent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
                 {taskSummary.statusCounts ? (
                   <dl className="grid grid-cols-2 gap-2 border-t border-ivory-200 pt-3">
                     {TASK_STATUSES.map((s) => (
@@ -540,12 +600,32 @@ export default function ProjectDetailPage() {
             )}
           </div>
 
-          <div className="min-w-0 rounded-xl border border-ivory-200 bg-ivory-50/80 p-4 text-xs leading-relaxed text-ink-muted">
-            <p className="font-medium text-navy-900">AI Project Agent</p>
-            <p className="mt-1">
-              Automated project risk analysis is not yet connected to a backend API
-              endpoint.
+          <div className="min-w-0 rounded-xl border border-ivory-200 bg-white p-4 sm:p-5">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent-orange-border bg-accent-orange-soft text-accent-orange">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+              <h2 className="text-sm font-semibold text-navy-900">
+                AI Project Agent
+              </h2>
+            </div>
+            <p className="mt-2.5 text-xs leading-relaxed text-ink-secondary">
+              Run an on-demand advisory Project Agent briefing to review
+              deadlines, overdue tasks, and delivery risks across your
+              organization.
             </p>
+            <Link
+              href="/app/insights?tab=agents"
+              className="group mt-3 flex min-h-11 items-center justify-between gap-3 rounded-lg border border-ivory-200 bg-ivory-50/60 px-3 py-2.5 transition-colors hover:border-navy-600/35 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-orange"
+            >
+              <span className="text-xs font-semibold text-navy-900">
+                Open Project Agent
+              </span>
+              <ArrowRight
+                aria-hidden="true"
+                className="h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-accent-orange motion-reduce:transform-none"
+              />
+            </Link>
           </div>
         </div>
       </div>
@@ -576,6 +656,11 @@ export default function ProjectDetailPage() {
         onSaved={(updated) => {
           setProject(updated);
           setFeedback("Project details updated.");
+          toast({
+            variant: "success",
+            title: "Project updated",
+            description: updated.name,
+          });
           if (
             updated.client_id &&
             !clients.some((c) => c.id === updated.client_id)

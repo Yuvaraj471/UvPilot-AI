@@ -14,9 +14,10 @@ import {
   EmptyBlock,
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 import { ApiError, backendApi } from "@/lib/api-client";
 import { formatShortDate } from "@/lib/date-ranges";
 import type { MemberRole, TeamMemberResponse } from "@/types/api";
@@ -59,6 +60,7 @@ export function ProjectTasksPanel({
   onSummaryChange,
   openCreateSignal = 0,
 }: ProjectTasksPanelProps) {
+  const { toast } = useToast();
   const canModify = role === "owner" || role === "admin" || role === "manager";
   const canDelete = role === "owner" || role === "admin";
 
@@ -86,8 +88,10 @@ export function ProjectTasksPanel({
   const deleteSeqRef = React.useRef(0);
   const currentOrgIdRef = React.useRef(organizationId);
   const canDeleteRef = React.useRef(canDelete);
-  currentOrgIdRef.current = organizationId;
-  canDeleteRef.current = canDelete;
+  React.useEffect(() => {
+    currentOrgIdRef.current = organizationId;
+    canDeleteRef.current = canDelete;
+  });
 
   const membersMap = React.useMemo(() => {
     const map: Record<string, string> = {};
@@ -450,7 +454,7 @@ export function ProjectTasksPanel({
         ))}
 
       {loading ? (
-        <LoadingBlock label="Loading tasks..." />
+        <TableSkeleton rows={5} columns={4} />
       ) : error ? null : tasks.length === 0 ? (
         <EmptyBlock
           title={
@@ -673,6 +677,15 @@ export function ProjectTasksPanel({
                 : `Task "${saved.title}" updated.`
               : `Task "${saved.title}" created.`
           );
+          toast({
+            variant: "success",
+            title: editingTask
+              ? moved
+                ? "Task moved"
+                : "Task updated"
+              : "Task created",
+            description: saved.title,
+          });
           void fetchTasks(organizationId, {
             search: appliedSearch,
             status: statusFilter,

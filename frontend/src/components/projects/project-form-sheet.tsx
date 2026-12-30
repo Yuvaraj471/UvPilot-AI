@@ -67,8 +67,10 @@ export function ProjectFormSheet({
   const submitSeqRef = React.useRef(0);
   const currentOrgIdRef = React.useRef(organizationId);
   const canSubmitRef = React.useRef(canSubmit);
-  currentOrgIdRef.current = organizationId;
-  canSubmitRef.current = canSubmit;
+  React.useEffect(() => {
+    currentOrgIdRef.current = organizationId;
+    canSubmitRef.current = canSubmit;
+  });
 
   // Invalidate any in-flight submit when org changes or write permission is revoked.
   React.useEffect(() => {

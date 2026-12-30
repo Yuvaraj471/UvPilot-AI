@@ -6,9 +6,11 @@ import { useSession } from "@/components/app/session-context";
 import {
   ErrorBlock,
   ForbiddenBlock,
-  LoadingBlock,
+  PageHeaderSkeleton,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { ProjectsWorkspace } from "@/components/projects/projects-workspace";
+import { PageHeader } from "@/components/ui/page-header";
 
 export default function ProjectsPage() {
   const {
@@ -22,22 +24,25 @@ export default function ProjectsPage() {
   } = useSession();
 
   if (loadingOrgs) {
-    return <LoadingBlock label="Loading projects..." />;
+    return (
+      <div className="space-y-6">
+        <PageHeaderSkeleton />
+        <TableSkeleton rows={6} columns={5} />
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
-      <div className="min-w-0">
-        <p className="text-xs font-medium text-ink-muted">Workspace</p>
-        <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight text-navy-900 sm:text-[28px]">
-          Projects & Tasks
-        </h1>
-        <p className="mt-1 break-words text-sm text-ink-secondary">
-          {activeOrg
+      <PageHeader
+        eyebrow="Workspace"
+        title="Projects & Tasks"
+        description={
+          activeOrg
             ? `Organize deliverables, deadlines, and assigned work for ${activeOrg.name}.`
-            : "Manage projects and tasks across your organization."}
-        </p>
-      </div>
+            : "Manage projects and tasks across your organization."
+        }
+      />
 
       {error &&
         (errorStatus === 403 ? (
@@ -53,7 +58,7 @@ export default function ProjectsPage() {
       {!error && organizations.length === 0 ? (
         <CreateOrgCard />
       ) : activeOrg ? (
-        <React.Suspense fallback={<LoadingBlock label="Loading workspace..." />}>
+        <React.Suspense fallback={<TableSkeleton rows={6} columns={5} />}>
           <ProjectsWorkspace organizationId={activeOrg.id} role={activeRole} />
         </React.Suspense>
       ) : null}

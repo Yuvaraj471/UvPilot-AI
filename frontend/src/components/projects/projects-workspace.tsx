@@ -29,8 +29,14 @@ import {
   ErrorBlock,
   ForbiddenBlock,
   LoadingBlock,
+  StatCardSkeleton,
+  TableSkeleton,
 } from "@/components/app/state-blocks";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { StatCard } from "@/components/ui/stat-card";
+import { useToast } from "@/components/ui/toast";
 import { ApiError, backendApi } from "@/lib/api-client";
 import { formatShortDate } from "@/lib/date-ranges";
 import type { MemberRole, TeamMemberListResponse, TeamMemberResponse } from "@/types/api";
@@ -88,6 +94,7 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { toast } = useToast();
   const {
     loadingRole,
     roleError,
@@ -202,8 +209,10 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
   const deleteTaskSeqRef = React.useRef(0);
   const currentOrgIdRef = React.useRef(organizationId);
   const canDeleteRef = React.useRef(canDelete);
-  currentOrgIdRef.current = organizationId;
-  canDeleteRef.current = canDelete;
+  React.useEffect(() => {
+    currentOrgIdRef.current = organizationId;
+    canDeleteRef.current = canDelete;
+  });
 
   const updateParams = React.useCallback(
     (updates: Record<string, string | null>, replace = false) => {
@@ -769,6 +778,68 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
         </div>
       )}
 
+      {/* Honest Summary Strip (real backend totals only) */}
+      {isLoading &&
+      (tab === "projects"
+        ? projectsTotal === 0 && !projectsError
+        : tasksTotal === 0 && !tasksError) ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <StatCardSkeleton />
+          <StatCardSkeleton />
+          <StatCardSkeleton />
+        </div>
+      ) : (
+        !(tab === "projects" ? projectsError : tasksError) && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <StatCard
+              label={
+                tab === "projects"
+                  ? hasFilters
+                    ? "Matching Projects"
+                    : "Total Projects"
+                  : hasFilters
+                    ? "Matching Tasks"
+                    : "Total Tasks"
+              }
+              value={tab === "projects" ? projectsTotal : tasksTotal}
+              hint={
+                hasFilters
+                  ? "Total matching records across all pages"
+                  : "All records in this organization"
+              }
+              icon={tab === "projects" ? FolderKanban : CheckSquare}
+              tone="default"
+            />
+            <StatCard
+              label="Showing on Page"
+              value={tab === "projects" ? projects.length : tasks.length}
+              hint={`Page ${page} · ${PAGE_SIZE} per page`}
+              tone="default"
+            />
+            <StatCard
+              label="Active Filter"
+              value={
+                tab === "projects" && projectStatusFilter
+                  ? PROJECT_STATUS_LABELS[projectStatusFilter]
+                  : tab === "tasks" && taskStatusFilter
+                    ? TASK_STATUS_LABELS[taskStatusFilter]
+                    : appliedSearch.trim()
+                      ? "Search"
+                      : projectIdFilter
+                        ? "Project"
+                        : "None"
+              }
+              hint={
+                appliedSearch.trim()
+                  ? `Query: "${appliedSearch.trim()}"`
+                  : "Server-side search & status filter"
+              }
+              tone={hasFilters ? "accent" : "sage"}
+            />
+          </div>
+        )
+      )}
+
       {/* Search & Supported Filters Toolbar */}
       <div className="space-y-3 rounded-xl border border-ivory-200 bg-white p-3 sm:p-3.5">
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -777,8 +848,11 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
             className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row"
           >
             <div className="relative min-w-0 flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-              <input
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
+              />
+              <Input
                 type="search"
                 aria-label={
                   tab === "projects"
@@ -793,7 +867,7 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
                     : "Search tasks by title..."
                 }
                 maxLength={150}
-                className="h-10 w-full min-w-0 rounded-lg border border-ivory-300 bg-ivory-50/40 pr-3 pl-9 text-sm text-navy-900 placeholder:text-ink-muted/70 focus:border-navy-900 focus:bg-white"
+                className="h-11 bg-ivory-50/40 pl-9 focus:bg-white sm:h-10"
               />
             </div>
             <div className="flex w-full items-center gap-2 sm:w-auto">
@@ -821,7 +895,7 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
 
           {tab === "tasks" && (
             <div className="w-full min-w-0 sm:w-[210px] sm:shrink-0">
-              <select
+              <Select
                 aria-label="Filter tasks by project"
                 value={projectIdFilter}
                 onChange={(e) =>
@@ -830,7 +904,7 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
                     page: null,
                   })
                 }
-                className="h-10 w-full min-w-0 rounded-lg border border-ivory-300 bg-ivory-50/40 px-3 text-sm text-navy-900 focus:border-navy-900 focus:bg-white"
+                className="h-11 bg-ivory-50/40 focus:bg-white sm:h-10"
               >
                 <option value="">All projects</option>
                 {projectIdFilter &&
@@ -844,7 +918,7 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
         </div>
@@ -921,7 +995,7 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
             ))}
 
           {projectsLoading ? (
-            <LoadingBlock label="Loading projects..." />
+            <TableSkeleton rows={6} columns={5} />
           ) : projectsError ? null : projects.length === 0 ? (
             <EmptyBlock
               title={
@@ -1106,7 +1180,7 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
             ))}
 
           {tasksLoading ? (
-            <LoadingBlock label="Loading tasks..." />
+            <TableSkeleton rows={6} columns={5} />
           ) : tasksError ? null : tasks.length === 0 ? (
             <EmptyBlock
               title={
@@ -1354,6 +1428,11 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
         canSubmit={canModify}
         onSaved={(saved) => {
           setFeedback(`Project "${saved.name}" ${editingProject ? "updated" : "created"}.`);
+          toast({
+            variant: "success",
+            title: editingProject ? "Project updated" : "Project created",
+            description: saved.name,
+          });
           void fetchProjectsLookup(organizationId);
           if (tab === "projects") {
             void fetchProjects(organizationId, {
@@ -1388,6 +1467,11 @@ export function ProjectsWorkspace({ organizationId, role }: ProjectsWorkspacePro
         }
         onSaved={(saved) => {
           setFeedback(`Task "${saved.title}" ${editingTask ? "updated" : "created"}.`);
+          toast({
+            variant: "success",
+            title: editingTask ? "Task updated" : "Task created",
+            description: saved.title,
+          });
           if (tab === "tasks") {
             void fetchTasks(organizationId, {
               search: appliedSearch,

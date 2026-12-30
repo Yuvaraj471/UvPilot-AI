@@ -86,12 +86,14 @@ export function TaskFormSheet({
   const currentOrgIdRef = React.useRef(organizationId);
   const canSubmitRef = React.useRef(canSubmit);
   const readOnlyRef = React.useRef(readOnly);
-  taskRef.current = task;
-  defaultProjectIdRef.current = defaultProjectId;
-  projectsRef.current = projects;
-  currentOrgIdRef.current = organizationId;
-  canSubmitRef.current = canSubmit;
-  readOnlyRef.current = readOnly;
+  React.useEffect(() => {
+    taskRef.current = task;
+    defaultProjectIdRef.current = defaultProjectId;
+    projectsRef.current = projects;
+    currentOrgIdRef.current = organizationId;
+    canSubmitRef.current = canSubmit;
+    readOnlyRef.current = readOnly;
+  });
 
   // Invalidate any in-flight submit when org changes, sheet becomes read-only, or write permission drops.
   React.useEffect(() => {
