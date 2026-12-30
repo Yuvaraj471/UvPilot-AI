@@ -1,0 +1,46 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Git & local state
+.git
+.gitignore
+.github
+.vscode
+.idea
+
+# Python caches & virtualenvs
+__pycache__
+*.py[cod]
+*.pyo
+.venv
+venv
+ENV
+.pytest_cache
+.ruff_cache
+.mypy_cache
+*.egg-info
+build
+dist
+
+# Frontend & tests (not needed in backend image)
+frontend
+node_modules
+tests
+
+# Local data, logs & backups
+data
+backups
+*.dump
+*.db
+*.sqlite
+*.sqlite3
+*.log
+logs
+tmp
+temp
+LICENSE
+docs

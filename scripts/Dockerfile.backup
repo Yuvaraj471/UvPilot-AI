@@ -1,0 +1,11 @@
+FROM postgres:17-alpine
+
+RUN apk add --no-cache age rclone coreutils bash
+
+COPY scripts/backup_postgres.sh /usr/local/bin/backup_postgres.sh
+COPY scripts/verify_backup_restore.sh /usr/local/bin/verify_backup_restore.sh
+
+RUN chmod 755 /usr/local/bin/backup_postgres.sh /usr/local/bin/verify_backup_restore.sh
+
+# Private age identity keys are NEVER baked into this image.
+ENTRYPOINT ["/usr/local/bin/backup_postgres.sh"]
