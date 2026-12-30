@@ -6,8 +6,11 @@ import jwt
 from app.core.config import settings
 
 
-def create_access_token(user_id: UUID) -> str:
-    """Create a signed JWT access token for an authenticated user."""
+def create_access_token(user_id: UUID, token_version: int = 0) -> str:
+    """Create a signed JWT access token bound to the user's current token_version."""
+
+    if isinstance(token_version, bool) or not isinstance(token_version, int) or token_version < 0:
+        raise ValueError("token_version must be a non-negative integer.")
 
     now = datetime.now(UTC)
     expires_at = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -17,6 +20,7 @@ def create_access_token(user_id: UUID) -> str:
         "iat": now,
         "exp": expires_at,
         "type": "access",
+        "tv": token_version,
     }
 
     return jwt.encode(
@@ -27,16 +31,20 @@ def create_access_token(user_id: UUID) -> str:
 
 
 def decode_access_token(token: str) -> dict:
-    """Decode and validate a JWT access token."""
+    """Decode and validate a JWT access token including required token_version (tv)."""
 
     payload = jwt.decode(
         token,
         settings.SECRET_KEY.get_secret_value(),
         algorithms=[settings.ALGORITHM],
-        options={"require": ["sub", "iat", "exp", "type"]},
+        options={"require": ["sub", "iat", "exp", "type", "tv"]},
     )
 
     if payload.get("type") != "access":
         raise jwt.InvalidTokenError("Invalid token type.")
+
+    token_version = payload.get("tv")
+    if isinstance(token_version, bool) or not isinstance(token_version, int) or token_version < 0:
+        raise jwt.InvalidTokenError("Invalid token version.")
 
     return payload

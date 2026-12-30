@@ -11,13 +11,17 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.jwt import decode_access_token
+from app.core.logging import get_logger
+from app.core.rate_limit import rate_limit_auth
 from app.models.email_verification_token import EmailVerificationToken
 from app.models.user import User
 from app.schemas.auth import (
     EmailVerificationRequest,
+    ForgotPasswordRequest,
     GoogleSignInRequest,
     RegistrationResponse,
     ResendVerificationRequest,
+    ResetPasswordRequest,
     TokenResponse,
     UserLogin,
     UserRegister,
@@ -28,11 +32,17 @@ from app.services.auth_service import (
     authenticate_user,
     register_user,
 )
-from app.services.email_service import send_verification_email
+from app.services.email_service import send_password_reset_email, send_verification_email
 from app.services.email_verification_service import (
     generate_verification_token,
     verify_email_token,
 )
+from app.services.password_reset_service import (
+    create_password_reset_token,
+    reset_password_with_token,
+)
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -45,6 +55,7 @@ RESEND_VERIFICATION_COOLDOWN_SECONDS = 60
     "/register",
     response_model=RegistrationResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit_auth("register"))],
 )
 def register(
     user_data: UserRegister,
@@ -82,7 +93,10 @@ def register(
     )
 
 
-@router.post("/resend-verification")
+@router.post(
+    "/resend-verification",
+    dependencies=[Depends(rate_limit_auth("resend_verification"))],
+)
 def resend_verification_email(
     request: ResendVerificationRequest,
     db: Session = Depends(get_db),
@@ -124,7 +138,10 @@ def resend_verification_email(
     return generic_response
 
 
-@router.post("/verify-email")
+@router.post(
+    "/verify-email",
+    dependencies=[Depends(rate_limit_auth("verify_email"))],
+)
 def verify_email(
     request: EmailVerificationRequest,
     db: Session = Depends(get_db),
@@ -148,6 +165,7 @@ def verify_email(
 @router.post(
     "/login",
     response_model=TokenResponse,
+    dependencies=[Depends(rate_limit_auth("login"))],
 )
 def login(
     user_data: UserLogin,
@@ -174,6 +192,7 @@ def login(
 @router.post(
     "/google",
     response_model=TokenResponse,
+    dependencies=[Depends(rate_limit_auth("google"))],
 )
 def google_sign_in(
     request: GoogleSignInRequest,
@@ -202,15 +221,75 @@ def google_sign_in(
     return TokenResponse(access_token=token)
 
 
+@router.post(
+    "/forgot-password",
+    dependencies=[Depends(rate_limit_auth("forgot_password"))],
+)
+def forgot_password(
+    request: ForgotPasswordRequest,
+    db: Session = Depends(get_db),
+):
+    """Send a password reset email without revealing account existence or auth method."""
+
+    generic_response = {
+        "message": "If an eligible account exists, a password reset email will be sent shortly."
+    }
+
+    issued = create_password_reset_token(db, str(request.email))
+    if issued is None:
+        return generic_response
+
+    user, raw_token = issued
+    try:
+        send_password_reset_email(user.email, raw_token)
+    except (smtplib.SMTPException, OSError, RuntimeError) as exc:
+        logger.error(
+            "Password reset email delivery failed (error_type=%s).",
+            type(exc).__name__,
+            extra={"error_type": type(exc).__name__},
+        )
+        return generic_response
+
+    logger.info("Password reset requested.")
+    return generic_response
+
+
+@router.post(
+    "/reset-password",
+    dependencies=[Depends(rate_limit_auth("reset_password"))],
+)
+def reset_password(
+    request: ResetPasswordRequest,
+    db: Session = Depends(get_db),
+):
+    """Reset a user's password with a valid single-use token and revoke existing JWTs."""
+
+    try:
+        reset_password_with_token(db, request.token, request.new_password)
+    except ValueError as exc:
+        logger.warning(
+            "Password reset rejected (error_type=%s).",
+            type(exc).__name__,
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return {"message": "Password reset successfully. Please sign in with your new password."}
+
+
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
-    """Validate the access token and retrieve the active user."""
+    """Validate the access token, active status, and token_version revocation claim."""
 
     try:
         payload = decode_access_token(credentials.credentials)
         user_id = UUID(payload["sub"])
+        token_version = payload["tv"]
     except (jwt.PyJWTError, ValueError, KeyError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -224,6 +303,13 @@ def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account is unavailable.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if token_version != user.token_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired access token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 

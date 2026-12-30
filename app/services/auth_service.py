@@ -65,7 +65,7 @@ def authenticate_user(
     if not user.is_email_verified:
         raise ValueError("Please verify your email before signing in.")
 
-    return user, create_access_token(user.id)
+    return user, create_access_token(user.id, user.token_version)
 
 
 def authenticate_google_user(
@@ -85,7 +85,7 @@ def authenticate_google_user(
         if not user.is_active:
             raise ValueError("This account is inactive.")
 
-        return user, create_access_token(user.id)
+        return user, create_access_token(user.id, user.token_version)
 
     existing_user = db.scalar(select(User).where(User.email == email))
 
@@ -110,4 +110,4 @@ def authenticate_google_user(
         db.rollback()
         raise ValueError("Unable to create the Google account. Please try again.") from exc
 
-    return user, create_access_token(user.id)
+    return user, create_access_token(user.id, user.token_version)

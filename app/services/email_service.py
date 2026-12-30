@@ -260,6 +260,55 @@ def send_automation_notification_email(
     return resolved_message_id
 
 
+def send_password_reset_email(to_email: str, token: str) -> None:
+    """Send a password reset link using the configured SMTP server."""
+
+    if not all(
+        [
+            settings.SMTP_USERNAME,
+            settings.SMTP_PASSWORD,
+            settings.SMTP_FROM_EMAIL,
+        ]
+    ):
+        raise RuntimeError("Email SMTP configuration is incomplete.")
+
+    reset_url = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?{urlencode({'token': token})}"
+
+    message = EmailMessage()
+    message["Subject"] = "Reset your UvPilot-AI password"
+    message["From"] = f"{settings.SMTP_FROM_NAME} <{settings.SMTP_FROM_EMAIL}>"
+    message["To"] = to_email
+
+    message.set_content(
+        "We received a request to reset your UvPilot-AI password.\n\n"
+        "Use the link below to choose a new password:\n\n"
+        f"{reset_url}\n\n"
+        "This link expires in 30 minutes and can only be used once.\n"
+        "If you did not request a password reset, you can safely ignore this email."
+    )
+
+    message.add_alternative(
+        f"""
+        <html>
+            <body>
+                <h2>Reset your UvPilot-AI password</h2>
+                <p>We received a request to reset your password.</p>
+                <p>
+                    <a href="{reset_url}">
+                        Reset Password
+                    </a>
+                </p>
+                <p>This link expires in 30 minutes and can only be used once.</p>
+                <p>If you did not request a password reset, you can safely ignore this email.</p>
+            </body>
+        </html>
+        """,
+        subtype="html",
+    )
+
+    _send_email(message)
+
+
 def _send_email(message: EmailMessage) -> None:
     """Send an email through the configured SMTP server."""
 

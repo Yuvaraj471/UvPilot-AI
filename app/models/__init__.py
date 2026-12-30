@@ -10,6 +10,7 @@ from app.models.lead import Lead
 from app.models.organization import Organization
 from app.models.organization_invitation import OrganizationInvitation
 from app.models.organization_membership import OrganizationMembership
+from app.models.password_reset_token import PasswordResetToken
 from app.models.payment import Payment
 from app.models.project import Project
 from app.models.task import Task
@@ -28,6 +29,7 @@ __all__ = [
     "Organization",
     "OrganizationInvitation",
     "OrganizationMembership",
+    "PasswordResetToken",
     "Payment",
     "Project",
     "Task",

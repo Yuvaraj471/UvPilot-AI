@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import require_roles
 from app.api.v1.auth import get_current_user
 from app.core.database import get_db
+from app.core.rate_limit import rate_limit_user
 from app.models.organization import Organization
 from app.models.organization_membership import OrganizationMembership
 from app.models.user import User
@@ -36,6 +37,7 @@ invitation_acceptance_router = APIRouter(
     "/invitations",
     response_model=OrganizationInvitationResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit_user("invitations"))],
 )
 def invite_organization_member(
     organization_id: UUID,
@@ -129,6 +131,7 @@ def invite_organization_member(
     "/accept",
     response_model=OrganizationMemberResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limit_user("invitations"))],
 )
 def accept_organization_invitation(
     invitation_data: OrganizationInvitationAcceptRequest,
