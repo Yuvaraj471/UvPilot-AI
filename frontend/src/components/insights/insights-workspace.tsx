@@ -4,6 +4,7 @@ import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Bot, Sparkles } from "lucide-react";
 import { AgentDetailSheet } from "@/components/insights/agent-detail-sheet";
+import { AgentRunnerSheet } from "@/components/insights/agent-runner-sheet";
 import { AgentsDirectorySection } from "@/components/insights/agents-directory-section";
 import { AiBriefingSection } from "@/components/insights/ai-briefing-section";
 import { CurrencyBreakdownTable } from "@/components/insights/currency-breakdown-table";
@@ -35,6 +36,7 @@ import {
   type FixedDateRangePreset,
 } from "@/lib/date-ranges";
 import type { MemberRole } from "@/types/api";
+import type { SpecializedAgentSlug } from "@/types/agents";
 import type {
   AgentAnalysisResponse,
   BusinessAnalyticsResponse,
@@ -101,6 +103,8 @@ export function InsightsWorkspace({
   const [selectedCurrency, setSelectedCurrency] = React.useState<string | null>(
     null
   );
+  const [runnerAgentSlug, setRunnerAgentSlug] =
+    React.useState<SpecializedAgentSlug | null>(null);
 
   // Deterministic analytics state
   const [analytics, setAnalytics] =
@@ -365,6 +369,7 @@ export function InsightsWorkspace({
 
       setAnalytics(null);
       setSelectedCurrency(null);
+      setRunnerAgentSlug(null);
       setAnalyticsError(null);
       setAnalyticsErrorStatus(null);
       setAnalyticsLoading(true);
@@ -717,7 +722,9 @@ export function InsightsWorkspace({
           className="space-y-5"
         >
           <AgentsDirectorySection
+            role={role}
             onSelectAgent={handleSelectAgent}
+            onRunAgent={(slug) => setRunnerAgentSlug(slug)}
             onOpenInsights={handleOpenInsightsTab}
           />
         </div>
@@ -728,7 +735,24 @@ export function InsightsWorkspace({
         open={selectedAgentSlug !== null}
         onOpenChange={handleCloseAgentSheet}
         agentSlug={selectedAgentSlug}
+        role={role}
         onOpenInsights={handleOpenInsightsFromSheet}
+        onRunAgent={(slug) => {
+          sheetCloseSeqRef.current += 1;
+          updateUrlParams({ agent: null });
+          setRunnerAgentSlug(slug);
+        }}
+      />
+
+      {/* Interactive Specialized AI Agent Runner */}
+      <AgentRunnerSheet
+        open={runnerAgentSlug !== null}
+        onOpenChange={(open) => {
+          if (!open) setRunnerAgentSlug(null);
+        }}
+        agentSlug={runnerAgentSlug}
+        organizationId={organizationId}
+        role={role}
       />
     </div>
   );

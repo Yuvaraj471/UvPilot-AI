@@ -38,7 +38,12 @@ function isReadinessResponse(value: unknown): value is ReadinessResponse {
   return (
     (c.database === "available" || c.database === "unavailable") &&
     (c.scheduler === "running" || c.scheduler === "stopped") &&
-    c.automation_runner === "unknown"
+    (c.automation_runner === "starting" ||
+      c.automation_runner === "healthy" ||
+      c.automation_runner === "degraded" ||
+      c.automation_runner === "stale" ||
+      c.automation_runner === "stopped" ||
+      c.automation_runner === "unknown")
   );
 }
 

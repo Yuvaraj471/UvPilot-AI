@@ -40,8 +40,16 @@ export const SUPPORTED_AUTOMATION_ACTIONS: Record<
     value: "send_notification",
     label: "Send notification",
     description:
-      "High-risk outbound action requiring approval from another owner, admin, or manager. Live email delivery is not enabled yet.",
+      "High-risk outbound action requiring approval from another owner, admin, or manager. Live email delivery is opt-in via backend SMTP configuration.",
     riskLevel: "high",
+    requiresApproval: true,
+  },
+  qualify_lead_ai: {
+    value: "qualify_lead_ai",
+    label: "Qualify lead (AI)",
+    description:
+      "Medium-risk advisory LangGraph action requiring approval from another owner, admin, or manager. Uses structured lead metadata only (status, source, company; notes excluded) and never modifies the lead.",
+    riskLevel: "medium",
     requiresApproval: true,
   },
 };

@@ -8,11 +8,16 @@ import {
   Info,
   Landmark,
   Settings2,
+  Sparkles,
   UserCheck,
   Workflow,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  canUseSpecializedAgent,
+  isSpecializedAgentSlug,
+} from "@/lib/agents-helpers";
 import {
   AI_AGENT_CATALOG_SUMMARY,
   AI_AGENTS_CATALOG,
@@ -20,10 +25,14 @@ import {
   type AiAgentCategory,
   type AiAgentSlug,
 } from "@/lib/ai-agents-catalog";
+import type { MemberRole } from "@/types/api";
+import type { SpecializedAgentSlug } from "@/types/agents";
 import { cn } from "@/lib/utils";
 
 interface AgentsDirectorySectionProps {
+  role: MemberRole | null;
   onSelectAgent: (slug: AiAgentSlug) => void;
+  onRunAgent?: (slug: SpecializedAgentSlug) => void;
   onOpenInsights?: () => void;
 }
 
@@ -52,7 +61,9 @@ function CategoryIcon({ category }: { category: AiAgentCategory }) {
 }
 
 export function AgentsDirectorySection({
+  role,
   onSelectAgent,
+  onRunAgent,
   onOpenInsights,
 }: AgentsDirectorySectionProps) {
   return (
@@ -65,13 +76,13 @@ export function AgentsDirectorySection({
         />
         <p>
           <strong className="font-semibold text-navy-900">
-            {AI_AGENT_CATALOG_SUMMARY.liveApiCount} of{" "}
-            {AI_AGENT_CATALOG_SUMMARY.totalAgents} specialized agents
+            All {AI_AGENT_CATALOG_SUMMARY.liveApiCount} of{" "}
+            {AI_AGENT_CATALOG_SUMMARY.totalAgents} AI agents
           </strong>{" "}
-          is currently available through a live HTTP API (Insights Agent). The
-          other {AI_AGENT_CATALOG_SUMMARY.backendFoundationCount} exist only as
-          backend Python foundations and cannot be invoked from the web
-          application yet.
+          are available through live, read-only HTTP APIs protected by
+          organization isolation, role checks, and Redis AI quotas. Generated
+          outputs are advisory recommendations only — none of the agents modify
+          business records automatically.
         </p>
       </div>
 
@@ -94,10 +105,11 @@ export function AgentsDirectorySection({
           </div>
           <div className="rounded-xl border border-ivory-200 bg-white p-4">
             <dt className="text-xs font-medium text-ink-muted">
-              Backend Foundations
+              Advisory / Read-Only
             </dt>
             <dd className="mt-1.5 text-2xl font-semibold text-navy-900 tabular-nums">
-              {AI_AGENT_CATALOG_SUMMARY.backendFoundationCount}
+              {AI_AGENT_CATALOG_SUMMARY.totalAgents -
+                AI_AGENT_CATALOG_SUMMARY.writeEnabledCount}
             </dd>
           </div>
           <div className="rounded-xl border border-ivory-200 bg-white p-4">
@@ -247,7 +259,7 @@ export function AgentsDirectorySection({
                     View details
                   </Button>
 
-                  {isLive && onOpenInsights && (
+                  {agent.slug === "insights" && isLive && onOpenInsights && (
                     <Button
                       type="button"
                       variant="default"
@@ -259,6 +271,35 @@ export function AgentsDirectorySection({
                       <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
                   )}
+
+                  {isSpecializedAgentSlug(agent.slug) &&
+                    isLive &&
+                    onRunAgent &&
+                    (() => {
+                      const specializedSlug = agent.slug;
+                      const permitted = canUseSpecializedAgent(
+                        specializedSlug,
+                        role
+                      );
+                      return (
+                        <Button
+                          type="button"
+                          variant={permitted ? "default" : "outline"}
+                          size="sm"
+                          disabled={!permitted}
+                          title={
+                            permitted
+                              ? `Run ${agent.name}`
+                              : `Permitted roles: ${agent.allowedRoles.join(", ")}`
+                          }
+                          onClick={() => onRunAgent(specializedSlug)}
+                          className="h-9 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-900 focus-visible:ring-offset-2 sm:w-auto"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                          {permitted ? "Run agent" : "Role restricted"}
+                        </Button>
+                      );
+                    })()}
                 </div>
               </article>
             );
@@ -281,8 +322,8 @@ export function AgentsDirectorySection({
           </h2>
           <p className="mt-0.5 text-xs text-ink-muted">
             Additional backend modules separate from the five specialized
-            agents. Neither is triggered automatically by live CRM, project, or
-            finance endpoints today.
+            agents. Business events are wired into core services; the LangGraph
+            workflow remains standalone.
           </p>
         </div>
 

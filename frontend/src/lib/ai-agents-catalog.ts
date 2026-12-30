@@ -2,7 +2,9 @@
  * Static, source-verified capability catalog for UvPilot-AI's five AI agents
  * and related AI/event workflow foundations.
  *
- * Source of truth: Phase 1 read-only audit of E:\UvPilot-AI\app\*
+ * Source of truth: E:\UvPilot-AI\app\api\v1\agents.py, app\api\v1\analytics.py,
+ * app\services\ai_agent_service.py, app\services\automation_executors.py,
+ * app\services\automation_policy_service.py, and app\services\event_trigger_service.py.
  * Contains NO mock business data and NO invented endpoints or capabilities.
  */
 
@@ -49,8 +51,8 @@ export interface AiAgentCatalogEntry {
 }
 
 export type WorkflowReadinessStatus =
-  | "standalone_graph"
-  | "unwired_dispatcher";
+  | "approval_required_action"
+  | "service_wired";
 
 export interface WorkflowReadinessItem {
   id: string;
@@ -84,21 +86,20 @@ export const AI_AGENTS_CATALOG: readonly AiAgentCatalogEntry[] = [
     dataAccess:
       "Indirect, read-only period aggregates via analytics_service.get_business_analytics. Does not query individual records.",
     approvalPolicy:
-      "No approval workflow required because the agent cannot modify records or execute operations.",
+      "No approval workflow required because the agent is strictly read-only and cannot modify records.",
     businessPurpose:
       "Generates an on-demand plain-language executive briefing across financial, CRM lead, project, and task performance for a chosen date range.",
     supportedCapabilities: [
-      "Exposed over HTTP at GET /api/v1/analytics/insights and already used inside the authenticated dashboard.",
+      "Exposed over HTTP at GET /api/v1/analytics/insights via the authenticated Insights tab.",
       "Summarizes period revenue, expenses, net cash flow, lead conversion, project status, and task completion.",
-      "Returns structured findings, practical recommendations, and a confidence score between 0.0 and 1.0.",
-      "Treats supplied business metrics strictly as data and never writes to the database.",
+      "Protected by per-user rate limiting, Redis-backed organization AI quotas, and bounded analytics caching.",
+      "Maps Gemini rate-limit/timeout/unavailability failures to safe HTTP 429/502/503/504 responses.",
     ],
     limitations: [
       "Does not see individual client, lead, invoice, project, task, or team-member records.",
       "Does not receive prior-period comparisons, historical trend series, or automation/approval logs.",
-      "Results are generated on demand and are not persisted to run history.",
-      "Upstream Gemini/network failures are not yet mapped to dedicated 502/503 responses and surface as HTTP 500.",
-      "No date-range length cap or request rate limit is enforced on the endpoint yet.",
+      "Results are advisory recommendations and are not persisted to run history.",
+      "Requires Redis quota service availability; fails closed with HTTP 503 if Redis is unreachable.",
     ],
   },
   {
@@ -106,32 +107,35 @@ export const AI_AGENTS_CATALOG: readonly AiAgentCatalogEntry[] = [
     name: "Lead Agent",
     shortLabel: "Leads",
     category: "crm",
-    availability: "backend_foundation",
-    availabilityLabel: "Backend foundation",
+    availability: "live_api",
+    availabilityLabel: "Available — Live API",
     accessMode: "classification_only",
-    accessModeLabel: "Classification only",
+    accessModeLabel: "Advisory classification",
     modelProvider: "Google Gemini (structured output)",
-    httpEndpoint: null,
-    allowedRoles: [],
+    httpEndpoint: "POST /api/v1/agents/lead",
+    allowedRoles: ["owner", "admin", "manager"],
     backendModule: "app/agents/lead_agent.py",
     inputContract:
-      "Raw enquiry string passed to run_lead_agent(enquiry). LeadClassificationRequest (10–5,000 chars) exists in app/schemas/ai.py but is not mounted on a router.",
-    outputSchema: "LeadClassificationResponse (priority: hot | warm | cold, reasoning, confidence)",
-    dataAccess: "None. Accepts raw enquiry text only and does not query CRM leads or clients.",
+      "LeadAgentRequest: provide exactly one of org-owned lead_id (UUID) or enquiry text (10–5,000 chars).",
+    outputSchema:
+      "LeadAgentResponse (agent, organization_id, lead_id, classification: priority hot|warm|cold, reasoning, confidence)",
+    dataAccess:
+      "Organization-scoped read-only lookup when lead_id is provided. Never updates CRM lead records.",
     approvalPolicy:
-      "Classification only with no write actions. No approval policy is attached.",
+      "On-demand API is read-only/advisory. Automated runs via qualify_lead_ai require human approval (medium risk).",
     businessPurpose:
-      "Evaluates customer enquiry text for buying intent and urgency to classify leads as hot, warm, or cold.",
+      "Evaluates a CRM lead or customer enquiry for buying intent and urgency to recommend hot, warm, or cold priority.",
     supportedCapabilities: [
-      "Thin Python wrapper delegating to classify_lead_enquiry in app/services/ai_service.py.",
-      "Produces structured priority (hot, warm, or cold), reasoning, and confidence score via Gemini.",
-      "Prompt instructs the model to ignore instructions embedded inside enquiry text.",
+      "Available interactively via POST /api/v1/agents/lead for owner, admin, and manager roles.",
+      "Also wired to the approval-required qualify_lead_ai automation action via LangGraph.",
+      "Protected by per-user rate limiting and single-point Redis AI quota enforcement.",
+      "Free-text enquiry responses are intentionally not cached.",
     ],
     limitations: [
-      "Not exposed through any HTTP endpoint and not integrated with live CRM lead workflows.",
-      "Does not persist lead scores, update lead statuses, or trigger follow-up actions.",
-      "No dedicated tool calling or customer-history lookup is implemented.",
-      "Cannot be invoked from the authenticated web application today.",
+      "Advisory only — never updates lead statuses, assigns owners, or sends follow-ups automatically.",
+      "Interactive enquiry mode warns users to avoid submitting personal contact details.",
+      "Automation action qualify_lead_ai excludes free-text lead.notes and requires source or company.",
+      "Requires Redis quota service availability; fails closed with HTTP 503 when unavailable.",
     ],
   },
   {
@@ -139,30 +143,34 @@ export const AI_AGENTS_CATALOG: readonly AiAgentCatalogEntry[] = [
     name: "Project Agent",
     shortLabel: "Projects",
     category: "projects",
-    availability: "backend_foundation",
-    availabilityLabel: "Backend foundation",
+    availability: "live_api",
+    availabilityLabel: "Available — Live API",
     accessMode: "read_only_analysis",
-    accessModeLabel: "Read-only analysis",
+    accessModeLabel: "Read-only advisory",
     modelProvider: "Google Gemini (structured output)",
-    httpEndpoint: null,
-    allowedRoles: [],
+    httpEndpoint: "POST /api/v1/agents/project",
+    allowedRoles: ["owner", "admin", "manager", "staff"],
     backendModule: "app/agents/project_agent.py",
-    inputContract: "Caller-supplied context string passed to run_project_agent(context).",
-    outputSchema: "AgentAnalysisResponse (summary, findings, recommendations, confidence)",
-    dataAccess: "None. No database context-builder service exists for this agent.",
+    inputContract:
+      "ProjectAgentRequest: optional project_id (UUID) and optional paired start_date/end_date (max 366 days).",
+    outputSchema:
+      "SpecializedAgentResponse (agent, organization_id, scope, analysis: AgentAnalysisResponse)",
+    dataAccess:
+      "Organization-scoped, PII-free aggregated project and task metrics built by ai_agent_service.",
     approvalPolicy:
-      "Read-only analysis only; prompt prohibits inventing data and performs no mutations.",
+      "Read-only advisory analysis; no approval required because no records are modified.",
     businessPurpose:
-      "Reviews project progress, delayed or overdue tasks, upcoming deadlines, delivery risks, and bottlenecks.",
+      "Reviews project progress, overdue tasks, status distributions, delivery risks, and bottlenecks across your organization or one project.",
     supportedCapabilities: [
-      "Uses the shared LangChain structured-output runner in app/agents/base.py.",
-      "Returns structured summary, findings, recommendations, and confidence score when called from Python.",
+      "Available interactively via POST /api/v1/agents/project for all active workspace roles.",
+      "Supports filtering to a single organization project and/or a bounded date range (up to 366 days).",
+      "Returns structured summary, findings, recommendations, and model-reported confidence.",
+      "Protected by per-user rate limiting and Redis-backed AI quotas.",
     ],
     limitations: [
-      "Not exposed through any HTTP endpoint.",
-      "No backend service currently gathers live project or task records to feed this agent.",
-      "No tool-calling layer or run-history persistence exists.",
-      "Cannot be invoked from the authenticated web application today.",
+      "Advisory only — never modifies project statuses, deadlines, or task assignments.",
+      "Does not persist analysis outputs to run history.",
+      "Requires Redis quota service availability; fails closed with HTTP 503 when unavailable.",
     ],
   },
   {
@@ -170,31 +178,35 @@ export const AI_AGENTS_CATALOG: readonly AiAgentCatalogEntry[] = [
     name: "Finance Agent",
     shortLabel: "Finance",
     category: "finance",
-    availability: "backend_foundation",
-    availabilityLabel: "Backend foundation",
+    availability: "live_api",
+    availabilityLabel: "Available — Live API",
     accessMode: "read_only_analysis",
-    accessModeLabel: "Read-only analysis",
+    accessModeLabel: "Read-only advisory",
     modelProvider: "Google Gemini (structured output)",
-    httpEndpoint: null,
-    allowedRoles: [],
+    httpEndpoint: "POST /api/v1/agents/finance",
+    allowedRoles: ["owner", "admin", "manager"],
     backendModule: "app/agents/finance_agent.py",
-    inputContract: "Caller-supplied context string passed to run_finance_agent(context).",
-    outputSchema: "AgentAnalysisResponse (summary, findings, recommendations, confidence)",
-    dataAccess: "None. No database context-builder service exists for this agent.",
+    inputContract:
+      "FinanceAgentRequest: required start_date and end_date (ISO YYYY-MM-DD, max 366 days).",
+    outputSchema:
+      "SpecializedAgentResponse (agent, organization_id, scope, analysis: AgentAnalysisResponse)",
+    dataAccess:
+      "Organization-scoped, multi-currency, PII-free financial aggregates built by ai_agent_service.",
     approvalPolicy:
-      "Read-only analysis only; prompt explicitly forbids executing transactions or modifying financial records.",
+      "Read-only advisory analysis; explicitly forbidden from creating invoices, recording payments, or altering records.",
     businessPurpose:
-      "Reviews revenue and payment status, overdue invoices, expense patterns, budget utilization, and financial risks.",
+      "Analyzes multi-currency revenue, payment collection, outstanding balances, expense patterns, and financial risks for a chosen date range.",
     supportedCapabilities: [
-      "Uses the shared LangChain structured-output runner in app/agents/base.py.",
-      "Returns structured summary, findings, recommendations, and confidence score when called from Python.",
-      "Instructs the model never to assume missing figures or currencies.",
+      "Available interactively via POST /api/v1/agents/finance for owner, admin, and manager roles.",
+      "Analyzes currencies separately without assuming cross-currency conversion rates.",
+      "Returns structured summary, findings, recommendations, and model-reported confidence.",
+      "Protected by per-user rate limiting and Redis-backed AI quotas.",
     ],
     limitations: [
-      "Not exposed through any HTTP endpoint.",
-      "No backend service currently gathers live invoice, payment, or expense records to feed this agent.",
-      "Does not create invoices, record payments, void expenses, or execute transactions.",
-      "Cannot be invoked from the authenticated web application today.",
+      "Advisory only — never creates invoices, records payments, voids expenses, or moves funds.",
+      "Restricted to owner, admin, and manager roles (staff receives HTTP 403).",
+      "Does not persist analysis outputs to run history.",
+      "Requires Redis quota service availability; fails closed with HTTP 503 when unavailable.",
     ],
   },
   {
@@ -202,31 +214,35 @@ export const AI_AGENTS_CATALOG: readonly AiAgentCatalogEntry[] = [
     name: "Operations Agent",
     shortLabel: "Operations",
     category: "operations",
-    availability: "backend_foundation",
-    availabilityLabel: "Backend foundation",
+    availability: "live_api",
+    availabilityLabel: "Available — Live API",
     accessMode: "read_only_analysis",
-    accessModeLabel: "Read-only analysis",
+    accessModeLabel: "Read-only advisory",
     modelProvider: "Google Gemini (structured output)",
-    httpEndpoint: null,
-    allowedRoles: [],
+    httpEndpoint: "POST /api/v1/agents/operations",
+    allowedRoles: ["owner", "admin", "manager"],
     backendModule: "app/agents/operations_agent.py",
-    inputContract: "Caller-supplied context string passed to run_operations_agent(context).",
-    outputSchema: "AgentAnalysisResponse (summary, findings, recommendations, confidence)",
-    dataAccess: "None. No database context-builder service exists for this agent.",
+    inputContract:
+      "OperationsAgentRequest: optional paired start_date/end_date (ISO YYYY-MM-DD, max 366 days).",
+    outputSchema:
+      "SpecializedAgentResponse (agent, organization_id, scope, analysis: AgentAnalysisResponse)",
+    dataAccess:
+      "Organization-scoped operational workload and automation execution summary aggregates built by ai_agent_service.",
     approvalPolicy:
-      "Read-only analysis only; prompt forbids modifying employee records or executing business operations.",
+      "Read-only advisory analysis; never reassigns tasks, modifies members, or triggers automations.",
     businessPurpose:
-      "Analyzes team workload, task distribution, pending or delayed activities, bottlenecks, and workflow efficiency.",
+      "Reviews operational workload, task backlog, automation execution health, and workflow bottlenecks.",
     supportedCapabilities: [
-      "Uses the shared LangChain structured-output runner in app/agents/base.py.",
-      "Returns structured summary, findings, recommendations, and confidence score when called from Python.",
-      "Instructs the model not to make unsupported judgments about employee performance.",
+      "Available interactively via POST /api/v1/agents/operations for owner, admin, and manager roles.",
+      "Accepts an optional bounded date range (up to 366 days).",
+      "Returns structured summary, findings, recommendations, and model-reported confidence.",
+      "Protected by per-user rate limiting and Redis-backed AI quotas.",
     ],
     limitations: [
-      "Not exposed through any HTTP endpoint.",
-      "No backend service currently aggregates team workload or assignment data for this agent.",
-      "Does not reassign tasks, modify member records, or trigger automations.",
-      "Cannot be invoked from the authenticated web application today.",
+      "Advisory only — never modifies team records, task assignments, or workflow states.",
+      "Restricted to owner, admin, and manager roles (staff receives HTTP 403).",
+      "Does not persist analysis outputs to run history.",
+      "Requires Redis quota service availability; fails closed with HTTP 503 when unavailable.",
     ],
   },
 ] as const;
@@ -234,39 +250,39 @@ export const AI_AGENTS_CATALOG: readonly AiAgentCatalogEntry[] = [
 export const WORKFLOW_INTELLIGENCE_STATUS: readonly WorkflowReadinessItem[] = [
   {
     id: "lead-qualification-graph",
-    name: "Lead Qualification Graph (LangGraph)",
-    status: "standalone_graph",
-    statusLabel: "Standalone backend graph",
-    kindLabel: "AI classification workflow",
+    name: "Lead Qualification Graph (qualify_lead_ai)",
+    status: "approval_required_action",
+    statusLabel: "Approval-required action",
+    kindLabel: "Controlled LangGraph workflow",
     backendModule: "app/graph/lead_qualification_graph.py",
     summary:
-      "Compiles a LangGraph state machine that classifies an enquiry with Gemini and routes deterministically to a static follow-up recommendation.",
+      "Registered in the automation runner as qualify_lead_ai (medium risk, approval required). Classifies an organization lead with Gemini and stores an advisory recommendation without modifying the lead.",
     details: [
-      "Flow: START → classify_lead (Gemini) → route_by_priority → handle_hot_lead / handle_warm_lead / handle_cold_lead → END.",
-      "Handlers return hard-coded recommendation text for hot, warm, and cold leads without mutating database records.",
+      "Flow: Human approval → Runner claim → Structured context load (status, source, company) → Single-point AI quota check → LangGraph classification → Advisory output persisted to execution logs.",
+      "Free-text lead.notes, name, email, phone, and user IDs are excluded from Gemini input; leads lacking both source and company fail safely with insufficient_lead_context.",
     ],
     limitations: [
-      "Not exposed over HTTP and not invoked anywhere inside the running FastAPI application.",
-      "Does not update CRM lead statuses, send notifications, or create automation executions.",
+      "Never modifies CRM leads, sends notifications, or triggers follow-up workflows automatically.",
+      "Exhausted AI quotas fail permanently (ai_quota_exceeded) to avoid retry storms within the same quota window; admins can retry manually after the window resets.",
     ],
   },
   {
     id: "business-event-dispatch",
     name: "Business Event Automation Triggers",
-    status: "unwired_dispatcher",
-    statusLabel: "Dispatcher not yet wired",
+    status: "service_wired",
+    statusLabel: "Service-wired (6 events)",
     kindLabel: "Operational automation",
     backendModule: "app/services/event_trigger_service.py",
     summary:
-      "Event schemas and an idempotent dispatcher exist to queue automation executions for active event-based workflows, separate from the read-only AI agents.",
+      "All six supported business event types are dispatched transactionally inside their owning backend services to queue matching active automation workflows.",
     details: [
-      "Defined event types: lead.created, client.created, project.created, task.completed, invoice.created, payment.received.",
-      "Action policies cover send_notification (high risk, human approval required) and read_business_data (low risk, no approval required).",
-      "Only scheduled workflows are dispatched automatically every 60 seconds via APScheduler; queued runs await a background execution runner.",
+      "Wired event types: lead.created, client.created (direct creation and lead conversion), project.created, task.completed (transition-only), invoice.created, and payment.received.",
+      "Database event-execution creation is transactionally coupled to the owning business operation (commit=False) and deduplicated per (organization_id, workflow_id, trigger_event_id).",
+      "Supported actions: read_business_data (low risk, no approval), qualify_lead_ai (medium risk, human approval required, advisory only), and send_notification (high risk, human approval required, opt-in SMTP).",
     ],
     limitations: [
-      "dispatch_business_event is not currently called by CRM, Projects/Tasks, or Finance services.",
-      "Approval decisions move high-risk runs to pending status without executing workflow actions yet.",
+      "Event execution guarantees atomic DB queueing, not exactly-once external side effects (SMTP delivery remains opt-in and at-least-once).",
+      "All AI recommendations remain advisory only and require human review before taking business actions.",
     ],
   },
 ] as const;

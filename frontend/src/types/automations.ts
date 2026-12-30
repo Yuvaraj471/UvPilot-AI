@@ -46,8 +46,14 @@ export type Weekday = (typeof WEEKDAYS)[number];
 export const AUTOMATION_ACTIONS = [
   "read_business_data",
   "send_notification",
+  "qualify_lead_ai",
 ] as const;
 export type AutomationActionName = (typeof AUTOMATION_ACTIONS)[number];
+
+export interface QualifyLeadAiActionConfig {
+  action: "qualify_lead_ai";
+  lead_id: string;
+}
 
 export const NOTIFICATION_RECIPIENT_TYPES = [
   "organization",
@@ -240,7 +246,13 @@ export interface AutomationExecutionSummaryResponse {
 export type ReadinessStatus = "ready" | "degraded" | "not_ready";
 export type DatabaseReadiness = "available" | "unavailable";
 export type SchedulerReadiness = "running" | "stopped";
-export type AutomationRunnerReadiness = "unknown";
+export type AutomationRunnerReadiness =
+  | "starting"
+  | "healthy"
+  | "degraded"
+  | "stale"
+  | "stopped"
+  | "unknown";
 
 export interface ReadinessChecks {
   database: DatabaseReadiness;

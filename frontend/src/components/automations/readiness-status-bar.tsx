@@ -112,13 +112,33 @@ export function ReadinessStatusBar({
                 readiness.checks.scheduler === "running" ? "sage" : "amber"
               }
             />
-            <span
-              title="No independent runner heartbeat signal is exposed by the backend yet."
-              className="inline-flex items-center gap-1.5 rounded-full border border-ivory-300 bg-ivory-100 px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-ink-secondary"
-            >
-              <span className="text-ink-muted">Runner:</span>
-              <span className="font-semibold">Unknown</span>
-            </span>
+            <StatusPill
+              label="Runner"
+              value={
+                readiness.checks.automation_runner === "healthy"
+                  ? "Healthy"
+                  : readiness.checks.automation_runner === "starting"
+                    ? "Starting"
+                    : readiness.checks.automation_runner === "degraded"
+                      ? "Degraded"
+                      : readiness.checks.automation_runner === "stale"
+                        ? "Stale"
+                        : readiness.checks.automation_runner === "stopped"
+                          ? "Stopped"
+                          : "Unknown"
+              }
+              tone={
+                readiness.checks.automation_runner === "healthy"
+                  ? "sage"
+                  : readiness.checks.automation_runner === "starting"
+                    ? "amber"
+                    : readiness.checks.automation_runner === "degraded" ||
+                        readiness.checks.automation_runner === "stale" ||
+                        readiness.checks.automation_runner === "stopped"
+                      ? "crimson"
+                      : "neutral"
+              }
+            />
           </>
         ) : error ? (
           <span className="text-[11px] text-ink-secondary">{error}</span>

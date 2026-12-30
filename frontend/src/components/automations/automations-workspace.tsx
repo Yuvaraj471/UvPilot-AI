@@ -751,11 +751,11 @@ export function AutomationsWorkspace({
       <div className="flex items-start gap-2.5 rounded-xl border border-ivory-300 bg-ivory-50/80 px-4 py-3 text-xs leading-relaxed text-ink-secondary">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" />
         <p>
-          Workflow definitions, manual execution requests, background runner execution, approval decisions, and audit logs are connected to the live backend.{" "}
+          Workflow definitions, transactional business-event dispatch (6 events), scheduled triggers, manual execution requests, background runner execution, approval decisions, and audit logs are connected to the live backend.{" "}
           <strong className="font-medium text-navy-900">
-            Current server limitations:
+            Safety defaults:
           </strong>{" "}
-          automatic business-event dispatch is not yet wired, and outbound SMTP notification delivery stays disabled by default (<code className="rounded bg-ivory-100 px-1 py-0.5">AUTOMATION_NOTIFICATIONS_ENABLED=false</code>).
+          AI actions such as <code className="rounded bg-ivory-100 px-1 py-0.5">qualify_lead_ai</code> are advisory only and require human approval, and outbound SMTP notification delivery stays disabled by default (<code className="rounded bg-ivory-100 px-1 py-0.5">AUTOMATION_NOTIFICATIONS_ENABLED=false</code>).
         </p>
       </div>
 

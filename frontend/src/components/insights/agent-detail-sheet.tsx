@@ -9,6 +9,7 @@ import {
   Landmark,
   Lock,
   Settings2,
+  Sparkles,
   UserCheck,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -20,17 +21,25 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import {
+  canUseSpecializedAgent,
+  isSpecializedAgentSlug,
+} from "@/lib/agents-helpers";
+import {
   getAgentBySlug,
   type AiAgentCategory,
   type AiAgentSlug,
 } from "@/lib/ai-agents-catalog";
+import type { MemberRole } from "@/types/api";
+import type { SpecializedAgentSlug } from "@/types/agents";
 import { cn } from "@/lib/utils";
 
 interface AgentDetailSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   agentSlug: AiAgentSlug | null;
+  role?: MemberRole | null;
   onOpenInsights?: () => void;
+  onRunAgent?: (slug: SpecializedAgentSlug) => void;
 }
 
 const CATEGORY_LABELS: Record<AiAgentCategory, string> = {
@@ -61,7 +70,9 @@ export function AgentDetailSheet({
   open,
   onOpenChange,
   agentSlug,
+  role = null,
   onOpenInsights,
+  onRunAgent,
 }: AgentDetailSheetProps) {
   const agent = agentSlug ? getAgentBySlug(agentSlug) : undefined;
   const isLive = agent?.availability === "live_api";
@@ -143,7 +154,7 @@ export function AgentDetailSheet({
               )}
               <p>
                 {isLive
-                  ? "This is the only specialized agent currently exposed over HTTP. It analyzes aggregated business analytics on demand and never modifies records."
+                  ? "This agent is exposed over an authenticated, organization-scoped HTTP API protected by role checks and Redis AI quotas. Outputs are advisory recommendations only and never modify records."
                   : "Backend foundation only. This agent is not exposed through any HTTP endpoint and cannot be invoked from the web application today."}
               </p>
             </div>
@@ -327,7 +338,7 @@ export function AgentDetailSheet({
           >
             Close
           </Button>
-          {isLive && onOpenInsights && (
+          {isLive && agentSlug === "insights" && onOpenInsights && (
             <Button
               type="button"
               variant="default"
@@ -341,6 +352,28 @@ export function AgentDetailSheet({
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           )}
+          {isLive &&
+            isSpecializedAgentSlug(agentSlug) &&
+            onRunAgent &&
+            (() => {
+              const specializedSlug = agentSlug;
+              const permitted = canUseSpecializedAgent(specializedSlug, role);
+              return (
+                <Button
+                  type="button"
+                  variant={permitted ? "default" : "outline"}
+                  disabled={!permitted}
+                  onClick={() => {
+                    onOpenChange(false);
+                    onRunAgent(specializedSlug);
+                  }}
+                  className="h-10 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-900 focus-visible:ring-offset-2 sm:h-9 sm:w-auto"
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  {permitted ? "Run agent" : "Role restricted"}
+                </Button>
+              );
+            })()}
         </div>
       </SheetContent>
     </Sheet>

@@ -16,6 +16,7 @@ import {
   COMMON_TIMEZONES,
   CUSTOM_TIMEZONE_OPTION,
   FREQUENCY_OPTIONS,
+  RISK_LEVEL_LABELS,
   SUPPORTED_AUTOMATION_ACTIONS,
   TRIGGER_TYPE_LABELS,
   WEEKDAY_OPTIONS,
@@ -34,11 +35,19 @@ import {
   type AutomationWorkflowUpdate,
   type BusinessEventType,
   type NotificationRecipientType,
+  type QualifyLeadAiActionConfig,
   type ScheduledFrequency,
   type SendNotificationActionConfig,
   type Weekday,
 } from "@/types/automations";
 import type { TeamMemberListResponse, TeamMemberResponse } from "@/types/api";
+import type { LeadListResponse, LeadResponse } from "@/types/crm";
+import {
+  formatQualifyLeadOption,
+  hasStructuredQualificationContext,
+  parseQualifyLeadConfigFromWorkflow,
+  validateAndBuildQualifyLeadConfig,
+} from "@/lib/qualify-lead-config";
 import {
   NOTIFICATION_MESSAGE_MAX,
   NOTIFICATION_SUBJECT_MAX,
@@ -70,6 +79,7 @@ interface FieldErrors {
   time?: string;
   weekday?: string;
   action?: string;
+  leadId?: string;
   recipientType?: string;
   memberId?: string;
   subject?: string;
@@ -119,6 +129,16 @@ export function WorkflowFormSheet({
   const [membersError, setMembersError] = React.useState<string | null>(null);
   const [membersReloadKey, setMembersReloadKey] = React.useState(0);
 
+  const [qualifyLeadId, setQualifyLeadId] = React.useState("");
+  const [qualifyLeadWarning, setQualifyLeadWarning] = React.useState<
+    string | null
+  >(null);
+  const [leads, setLeads] = React.useState<LeadResponse[]>([]);
+  const [leadsOrgId, setLeadsOrgId] = React.useState<string | null>(null);
+  const [leadsLoading, setLeadsLoading] = React.useState(false);
+  const [leadsError, setLeadsError] = React.useState<string | null>(null);
+  const [leadsReloadKey, setLeadsReloadKey] = React.useState(0);
+
   const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({});
   const [formError, setFormError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
@@ -130,6 +150,7 @@ export function WorkflowFormSheet({
   const canManageRef = React.useRef(canManage);
   const mutationSeqRef = React.useRef(0);
   const membersReqSeqRef = React.useRef(0);
+  const leadsReqSeqRef = React.useRef(0);
 
   workflowRef.current = workflow;
   orgIdRef.current = organizationId;
@@ -139,23 +160,90 @@ export function WorkflowFormSheet({
     return () => {
       mutationSeqRef.current += 1;
       membersReqSeqRef.current += 1;
+      leadsReqSeqRef.current += 1;
     };
   }, []);
 
   React.useEffect(() => {
     if (!open) {
       membersReqSeqRef.current += 1;
+      leadsReqSeqRef.current += 1;
       setMembersLoading(false);
+      setLeadsLoading(false);
       return;
     }
 
-    // Clear stale member data immediately whenever organization changes.
+    // Clear stale member/lead data immediately whenever organization changes.
     if (membersOrgId !== null && membersOrgId !== organizationId) {
       setMembers([]);
       setMembersOrgId(null);
       setMembersError(null);
     }
-  }, [open, organizationId, membersOrgId]);
+    if (leadsOrgId !== null && leadsOrgId !== organizationId) {
+      setLeads([]);
+      setLeadsOrgId(null);
+      setLeadsError(null);
+    }
+  }, [open, organizationId, membersOrgId, leadsOrgId]);
+
+  const shouldLoadLeads = open && action === "qualify_lead_ai";
+
+  React.useEffect(() => {
+    if (!shouldLoadLeads || !organizationId) return;
+
+    const controller = new AbortController();
+    const reqOrgId = organizationId;
+    const reqSeq = ++leadsReqSeqRef.current;
+
+    setLeadsLoading(true);
+    setLeadsError(null);
+
+    backendApi<LeadListResponse>("/leads?limit=100", {
+      organizationId: reqOrgId,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (
+          controller.signal.aborted ||
+          leadsReqSeqRef.current !== reqSeq ||
+          orgIdRef.current !== reqOrgId
+        ) {
+          return;
+        }
+        setLeads(Array.isArray(res?.items) ? res.items : []);
+        setLeadsOrgId(reqOrgId);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (
+          controller.signal.aborted ||
+          leadsReqSeqRef.current !== reqSeq ||
+          orgIdRef.current !== reqOrgId
+        ) {
+          return;
+        }
+        setLeads([]);
+        setLeadsOrgId(reqOrgId);
+        setLeadsError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not load organization leads."
+        );
+      })
+      .finally(() => {
+        if (
+          !controller.signal.aborted &&
+          leadsReqSeqRef.current === reqSeq &&
+          orgIdRef.current === reqOrgId
+        ) {
+          setLeadsLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [shouldLoadLeads, organizationId, leadsReloadKey]);
 
   const shouldLoadMembers =
     open &&
@@ -256,6 +344,8 @@ export function WorkflowFormSheet({
       setLegacyActionName(null);
       setNotificationDraft(createEmptyNotificationDraft());
       setNotificationConfigWarning(null);
+      setQualifyLeadId("");
+      setQualifyLeadWarning(null);
       return;
     }
 
@@ -318,15 +408,29 @@ export function WorkflowFormSheet({
         );
         setNotificationDraft(parsed.draft);
         setNotificationConfigWarning(parsed.warning);
+        setQualifyLeadId("");
+        setQualifyLeadWarning(null);
+      } else if (rawAction === "qualify_lead_ai") {
+        const parsed = parseQualifyLeadConfigFromWorkflow(
+          current.workflow_config
+        );
+        setQualifyLeadId(parsed.leadId);
+        setQualifyLeadWarning(parsed.warning);
+        setNotificationDraft(createEmptyNotificationDraft());
+        setNotificationConfigWarning(null);
       } else {
         setNotificationDraft(createEmptyNotificationDraft());
         setNotificationConfigWarning(null);
+        setQualifyLeadId("");
+        setQualifyLeadWarning(null);
       }
     } else {
       setAction(UNSUPPORTED_ACTION_SENTINEL);
       setLegacyActionName(rawAction ?? "unconfigured");
       setNotificationDraft(createEmptyNotificationDraft());
       setNotificationConfigWarning(null);
+      setQualifyLeadId("");
+      setQualifyLeadWarning(null);
     }
   }, [open, organizationId, workflow?.id]);
 
@@ -357,6 +461,29 @@ export function WorkflowFormSheet({
         : [],
     [members, membersOrgId, organizationId]
   );
+
+  const availableLeads = React.useMemo(
+    () => (leadsOrgId === organizationId ? leads : []),
+    [leads, leadsOrgId, organizationId]
+  );
+
+  const selectedQualifyLead = React.useMemo(
+    () => availableLeads.find((lead) => lead.id === qualifyLeadId) ?? null,
+    [availableLeads, qualifyLeadId]
+  );
+
+  const selectedLeadUnavailable =
+    action === "qualify_lead_ai" &&
+    Boolean(qualifyLeadId) &&
+    !leadsLoading &&
+    !leadsError &&
+    leadsOrgId === organizationId &&
+    !availableLeads.some((lead) => lead.id === qualifyLeadId);
+
+  const selectedLeadLacksStructuredContext =
+    action === "qualify_lead_ai" &&
+    selectedQualifyLead !== null &&
+    !hasStructuredQualificationContext(selectedQualifyLead);
 
   const selectedMemberUnavailable =
     action === "send_notification" &&
@@ -419,6 +546,7 @@ export function WorkflowFormSheet({
     }
 
     let notificationConfig: SendNotificationActionConfig | null = null;
+    let qualifyLeadConfig: QualifyLeadAiActionConfig | null = null;
     if (!isSupportedAction(action)) {
       nextErrors.action = "Choose a supported workflow action.";
     } else if (action === "send_notification") {
@@ -440,6 +568,13 @@ export function WorkflowFormSheet({
       } else {
         notificationConfig = notificationResult.config;
       }
+    } else if (action === "qualify_lead_ai") {
+      const qualifyResult = validateAndBuildQualifyLeadConfig(qualifyLeadId);
+      if (!qualifyResult.ok) {
+        nextErrors.leadId = qualifyResult.error;
+      } else {
+        qualifyLeadConfig = qualifyResult.config;
+      }
     }
 
     setFieldErrors(nextErrors);
@@ -456,6 +591,8 @@ export function WorkflowFormSheet({
     let workflowConfig: Record<string, unknown>;
     if (action === "send_notification" && notificationConfig) {
       workflowConfig = notificationConfig as unknown as Record<string, unknown>;
+    } else if (action === "qualify_lead_ai" && qualifyLeadConfig) {
+      workflowConfig = qualifyLeadConfig as unknown as Record<string, unknown>;
     } else if (
       isEdit &&
       getActionNameFromConfig(workflow?.workflow_config) === action
@@ -705,7 +842,7 @@ export function WorkflowFormSheet({
                   <div className="flex items-start gap-2 rounded-lg border border-ivory-300 bg-white p-2.5 text-[11px] leading-relaxed text-ink-secondary">
                     <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-navy-700" />
                     <span>
-                      Automatic event dispatch from CRM, Projects, and Finance is not yet wired in the backend. You can still test this workflow manually with an event ID.
+                      All six supported business events are dispatched transactionally from CRM, Projects, and Finance to queue matching active workflows (deduplicated per event).
                     </span>
                   </div>
                 </div>
@@ -957,7 +1094,7 @@ export function WorkflowFormSheet({
                   <div className="flex items-start gap-2 rounded-lg border border-accent-orange-border bg-accent-orange-soft/60 p-2.5 text-[11px] leading-relaxed text-ink-secondary">
                     <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-orange" />
                     <span>
-                      The scheduler checks every 60 seconds in UTC, but automatic persistence currently requires a backend commit fix. Schedules are saved and validated now.
+                      The scheduler checks due schedules every 60 seconds in UTC and persists queued executions atomically. Pending executions are processed every 15 seconds by the single-replica background runner.
                     </span>
                   </div>
                 </div>
@@ -982,6 +1119,7 @@ export function WorkflowFormSheet({
                   setFieldErrors((prev) => ({
                     ...prev,
                     action: undefined,
+                    leadId: undefined,
                     recipientType: undefined,
                     memberId: undefined,
                     subject: undefined,
@@ -989,6 +1127,9 @@ export function WorkflowFormSheet({
                   }));
                   if (nextAction !== "send_notification") {
                     setNotificationConfigWarning(null);
+                  }
+                  if (nextAction !== "qualify_lead_ai") {
+                    setQualifyLeadWarning(null);
                   }
                 }}
                 aria-invalid={Boolean(fieldErrors.action)}
@@ -1027,8 +1168,7 @@ export function WorkflowFormSheet({
                   }
                 >
                   <p className="font-medium text-navy-900">
-                    Policy: {selectedPolicy.riskLevel === "high" ? "High risk" : "Low risk"}{" "}
-                    ·{" "}
+                    Policy: {RISK_LEVEL_LABELS[selectedPolicy.riskLevel]} risk ·{" "}
                     {selectedPolicy.requiresApproval
                       ? "Approval required"
                       : "No approval required"}
@@ -1039,8 +1179,156 @@ export function WorkflowFormSheet({
                 </div>
               ) : (
                 <p className="text-xs text-status-amber">
-                  Select one of the two supported backend actions before saving.
+                  Select a supported backend action before saving.
                 </p>
+              )}
+
+              {action === "qualify_lead_ai" && (
+                <div className="space-y-4 rounded-xl border border-ivory-200 bg-ivory-50/70 p-4">
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-semibold text-navy-900">
+                      Lead qualification settings
+                    </h3>
+                    <p className="text-[11px] leading-relaxed text-ink-secondary">
+                      Select an existing lead from this organization to evaluate via the controlled LangGraph workflow.
+                    </p>
+                  </div>
+
+                  {qualifyLeadWarning && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-2 rounded-lg border border-status-amber/30 bg-status-amber-soft p-2.5 text-[11px] leading-relaxed text-navy-900"
+                    >
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-amber" />
+                      <span className="[overflow-wrap:anywhere]">
+                        {qualifyLeadWarning}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="qualify-lead-id"
+                      className="block text-xs font-medium text-navy-900"
+                    >
+                      Target lead <span className="text-status-crimson">*</span>
+                    </label>
+
+                    {leadsLoading ? (
+                      <div className="flex h-10 items-center gap-2 rounded-lg border border-ivory-300 bg-white px-3 text-xs text-ink-muted">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Loading organization leads...
+                      </div>
+                    ) : leadsError ? (
+                      <div
+                        role="alert"
+                        className="flex flex-col gap-2 rounded-lg border border-status-crimson/25 bg-status-crimson-soft p-3 text-xs text-status-crimson sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <span className="[overflow-wrap:anywhere]">
+                          {leadsError}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setLeadsReloadKey((k) => k + 1)}
+                          className="shrink-0 bg-white text-navy-900"
+                        >
+                          Retry
+                        </Button>
+                      </div>
+                    ) : availableLeads.length === 0 ? (
+                      <div className="rounded-lg border border-ivory-300 bg-white p-3 text-xs text-ink-secondary">
+                        No leads exist in this organization yet. Create a lead in CRM before configuring this action.
+                      </div>
+                    ) : (
+                      <select
+                        id="qualify-lead-id"
+                        value={
+                          availableLeads.some((l) => l.id === qualifyLeadId)
+                            ? qualifyLeadId
+                            : ""
+                        }
+                        disabled={submitting || !canManage}
+                        onChange={(e) => {
+                          setQualifyLeadId(e.target.value);
+                          if (fieldErrors.leadId) {
+                            setFieldErrors((prev) => ({
+                              ...prev,
+                              leadId: undefined,
+                            }));
+                          }
+                        }}
+                        aria-invalid={Boolean(
+                          fieldErrors.leadId || selectedLeadUnavailable
+                        )}
+                        aria-describedby={
+                          fieldErrors.leadId
+                            ? "qualify-lead-error"
+                            : selectedLeadUnavailable
+                              ? "qualify-lead-unavailable"
+                              : "qualify-lead-hint"
+                        }
+                        className="h-10 w-full rounded-lg border border-ivory-300 bg-white px-3 text-sm text-navy-900 focus:border-navy-900 focus:outline-none disabled:opacity-60"
+                      >
+                        <option value="">Select an organization lead...</option>
+                        {availableLeads.map((lead) => (
+                          <option key={lead.id} value={lead.id}>
+                            {formatQualifyLeadOption(lead)}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {selectedLeadUnavailable && (
+                      <p
+                        id="qualify-lead-unavailable"
+                        className="text-xs text-status-amber"
+                      >
+                        The previously selected lead was not found in the loaded organization leads. Select a valid lead before saving.
+                      </p>
+                    )}
+
+                    {selectedLeadLacksStructuredContext && (
+                      <div
+                        role="status"
+                        className="flex items-start gap-2 rounded-lg border border-status-amber/30 bg-status-amber-soft p-2.5 text-[11px] leading-relaxed text-navy-900"
+                      >
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-amber" />
+                        <span>
+                          This lead has neither a company nor a source populated. Because free-text notes are excluded from AI input, executing this workflow will fail safely with{" "}
+                          <code className="font-mono">insufficient_lead_context</code>{" "}
+                          unless you add a source or company in CRM.
+                        </span>
+                      </div>
+                    )}
+
+                    {fieldErrors.leadId && (
+                      <p
+                        id="qualify-lead-error"
+                        className="text-xs text-status-crimson"
+                      >
+                        {fieldErrors.leadId}
+                      </p>
+                    )}
+
+                    <p
+                      id="qualify-lead-hint"
+                      className="text-[11px] leading-relaxed text-ink-muted"
+                    >
+                      Only structured metadata (status, source, company) is sent to Gemini. Name, email, phone, and free-text notes are excluded.
+                    </p>
+                  </div>
+
+                  <div className="flex items-start gap-2 rounded-lg border border-ivory-300 bg-white p-2.5 text-[11px] leading-relaxed text-ink-secondary">
+                    <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-orange" />
+                    <span>
+                      Human approval from another owner, admin, or manager is required before execution. The AI output is{" "}
+                      <strong>advisory only</strong> and does{" "}
+                      <strong>not</strong> automatically update the lead record, send notifications, or trigger follow-up workflows.
+                    </span>
+                  </div>
+                </div>
               )}
 
               {action === "send_notification" && (
