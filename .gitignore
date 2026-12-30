@@ -69,3 +69,6 @@ data/exports/
 # Database backups
 backups/
 *.dump
+
+# Next.js generated agent instructions
+frontend/AGENTS.md

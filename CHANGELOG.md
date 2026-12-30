@@ -6,7 +6,7 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 
 ## [Unreleased]
 
-Changes below reflect the **unreleased working-tree frontend modernization** completed after the `v0.1.0-rc1` baseline (`M17.4`–`M17.13.4`). These changes are **not** included in the `v0.1.0-rc1` tag.
+Changes below reflect the **frontend modernization committed to `main`** after the `v0.1.0-rc1` baseline (`M17.4`–`M17.13.4`). These changes are **unreleased** and are **not** included in the `v0.1.0-rc1` tag.
 
 ### Changed
 
@@ -20,14 +20,14 @@ Changes below reflect the **unreleased working-tree frontend modernization** com
 - **Responsive & Accessibility Hardening:** Improved mobile touch targets (`>= 44px` on primary controls, `Sheet`/`ConfirmDialog` close buttons, and 404 actions), fixed `390px` dashboard date-range preset clipping using a 2-column mobile grid with preserved desktop horizontal layout, improved `/login` keyboard Tab order (`Work email` → `Password` → `Forgot password?` → `Sign in`), extended global `prefers-reduced-motion` handling, added `role="region"` on toast notifications, and resolved all `react-hooks/refs` (`66`) and `react-hooks/preserve-manual-memoization` (`4`) React Compiler warnings.
 - **BFF-Based Integration & Role-Aware Interfaces:** Preserved strict same-origin BFF proxying, `HttpOnly` cookies, zero browser-storage persistence, fail-closed `roleReady` permission guards, `AbortController` cancellation, and stale-response sequence protection across all workspaces.
 
-### Validation (Current Unreleased Working Tree — M17.13.4)
+### Validation (Post-RC1 Frontend Modernization on `main` — M17.13.4)
 
 - **TypeScript (`npm run typecheck`):** PASS (`0` errors)
 - **ESLint (`npm run lint`):** `0` errors, `84` warnings (`react-hooks/set-state-in-effect`)
 - **Node tests (`node --test src/lib/__tests__/*.test.mjs`):** `117 passed, 0 failed, 0 skipped` (`54` suites)
 - **Production build (`npm run build`):** PASS (`19/19` static pages)
 
-*(These metrics apply to the unreleased working tree only; historical `v0.1.0-rc1` metrics remain unchanged below.)*
+*(These metrics apply to the unreleased post-`v0.1.0-rc1` commits on `main`; historical `v0.1.0-rc1` metrics remain unchanged below.)*
 
 ## [0.1.0-rc1] - 2026-12-30
 

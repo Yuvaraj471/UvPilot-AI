@@ -163,13 +163,15 @@ flowchart TD
     FastAPI --> Auto
     FastAPI --> SMTP
     FastAPI -->|"GET /analytics/insights"| LangChain
+    FastAPI -->|"POST /agents/lead,project,finance,operations"| LangChain
+    Auto -->|"qualify_lead_ai (approval-gated)"| LangChain
     LangChain --> Gemini
     Auto --> PG
 ```
 
 ### Key Architectural Layers
 - **Frontend (`frontend/`):** Next.js 16.5.3 App Router with React 19, strict TypeScript, Tailwind CSS v4, Radix UI primitives, Recharts, and Lucide icons. Authenticated requests flow through same-origin BFF routes (`/api/backend/[...path]`) that attach the `HttpOnly` JWT and `X-Organization-ID` header without exposing tokens to `localStorage` or `sessionStorage`.
-- **Backend (`app/`):** FastAPI modular routers (`app/api/v1/`), service layer (`app/services/`), SQLAlchemy 2 ORM models (`app/models/`), Pydantic v2 schemas (`app/schemas/`), Alembic migrations (`alembic/`), APScheduler (`app/core/scheduler.py`), and AI modules (`app/agents/`, `app/graph/`).
+- **Backend (`app/`):** FastAPI modular routers (`app/api/v1/`), service layer (`app/services/`), SQLAlchemy 2 ORM models (`app/models/`), Pydantic v2 schemas (`app/schemas/`), Alembic migrations (`migrations/`, configured by `alembic.ini`), APScheduler (`app/core/scheduler.py`), and AI modules (`app/agents/`, `app/graph/`).
 
 ---
 
@@ -339,7 +341,7 @@ Organization-scoped endpoints require both authentication (`Authorization: Beare
 ## `> STAGE 08 // SECURITY & APPROVAL ARCHITECTURE`
 
 - **Password Security (`app/core/security.py`):** Argon2 hashing via `pwdlib` (`PasswordHash.recommended()`).
-- **JWT Sessions (`app/core/jwt.py`):** Signed HS256 (configurable `ALGORITHM`) access tokens with required `sub`, `iat`, `exp`, and `type="access"` claims.
+- **JWT Sessions (`app/core/jwt.py`):** Signed HS256 (configurable `ALGORITHM`) access tokens with required `sub`, `iat`, `exp`, `type="access"`, and `tv` (`token_version`) claims. Binding each token to a non-negative integer `tv` allows password resets to revoke previously issued JWTs atomically.
 - **Email Verification & Google Auth:** Email verification tokens required before password login; Google sign-in supported via `google-auth`.
 - **Browser Cookie Isolation (Next.js BFF):** Auth JWT and active organization ID are stored in `HttpOnly` cookies via `/api/auth/*` and relayed by `/api/backend/*`. Tokens are never written to `localStorage` or `sessionStorage`.
 - **BFF Defenses:** Same-origin `Origin`/`Referer` CSRF checks, trusted-proxy handling, bounded JSON body limits, root-segment allowlist, and bounded in-memory sliding-window rate limiting on auth/proxy routes. *(Note: per-process in-memory rate limiting resets on restart and is not shared across multiple replicas.)*
@@ -386,16 +388,19 @@ node --test src/lib/__tests__/*.test.mjs
 npm run build
 ```
 
-### Automated Test Suites (`tests/`)
-- **Auth, Organizations & Team:** `test_auth_api.py`, `test_auth_service.py`, `test_email_service.py`, `test_organizations.py`, `test_organization_invitations.py`, `test_team_api.py`
+### Automated Test Suites (`tests/` & `frontend/src/lib/__tests__/`)
+- **Auth, Organizations & Team:** `test_auth_api.py`, `test_auth_service.py`, `test_password_reset.py`, `test_email_service.py`, `test_organizations.py`, `test_organization_invitations.py`, `test_team_api.py`
 - **CRM & Projects/Tasks:** `test_crm_api.py`, `test_project_task_api.py`
 - **Finance:** `test_invoice_api.py`, `test_invoice_service.py`, `test_expense_api.py`, `test_expense_service.py`, `test_payment_api.py`, `test_payment_service.py`
-- **Automations & Approvals:** `test_automations_api.py`, `test_automation_workflow_service.py`, `test_automation_action_schema.py`, `test_automation_executions_api.py`, `test_automation_execution_model.py`, `test_automation_execution_service.py`, `test_automation_executors.py`, `test_automation_policy_service.py`, `test_automation_runner_service.py`, `test_automation_e2e_lifecycle.py`, `test_automation_trigger.py`, `test_scheduled_trigger_service.py`, `test_scheduler.py`
-- **PostgreSQL Integration (opt-in via `TEST_DATABASE_URL`):** `tests/integration/test_automation_runner_postgres.py` (concurrent claim, bounded >20 stale-lock recovery, cancel/claim, double-retry, approve/cancel races, shutdown release, ownership loss) and `tests/integration/test_event_dispatch_postgres.py` (concurrent duplicate event dispatch, org isolation, distinct events, caller-owned rollback). Both refuse any DB other than `uvpilot_test_db` and skip when `TEST_DATABASE_URL` is unset.
-- **Frontend Unit & Security Tests:** `frontend/src/lib/__tests__/automation-helpers.test.mjs`, `frontend/src/lib/__tests__/notification-config.test.mjs`, `frontend/src/lib/__tests__/bff-security.test.mjs` (CSRF/origin enforcement, body bounds, proxy allowlist/path sanitization, query forwarding, `HttpOnly` cookie flags, logout/401 cookie clearing, and process-local in-memory rate-limit thresholds/expiry/capacity fail-closed behavior)
-- **Analytics & AI (mocked Gemini):** `test_analytics_api.py`, `test_analytics_service.py`, `test_business_insights_service.py`, `test_agents.py`, `test_ai_service.py`, `test_lead_qualification_graph.py`
+- **Automations & Approvals:** `test_automations_api.py`, `test_automation_workflow_service.py`, `test_automation_action_schema.py`, `test_automation_executions_api.py`, `test_automation_execution_model.py`, `test_automation_execution_service.py`, `test_automation_executors.py`, `test_automation_policy_service.py`, `test_automation_runner_service.py`, `test_automation_e2e_lifecycle.py`, `test_automation_trigger.py`, `test_event_trigger_integration.py`, `test_qualify_lead_ai_executor.py`, `test_scheduled_trigger_service.py`, `test_scheduler.py`
+- **Platform, Security, Logging & Health:** `test_health_api.py`, `test_production_security.py`, `test_logging_and_correlation.py`, `test_rate_limit.py`
+- **Analytics & AI (mocked Gemini):** `test_analytics_api.py`, `test_analytics_service.py`, `test_business_insights_service.py`, `test_ai_usage_service.py`, `test_agents.py`, `test_agents_api.py`, `test_ai_service.py`, `test_lead_qualification_graph.py`
+- **Live Integration Tests (opt-in — skipped unless external services are configured):**
+  - **PostgreSQL (`TEST_DATABASE_URL`, refuses any DB other than `uvpilot_test_db`):** `tests/integration/test_automation_runner_postgres.py` (concurrent claim, bounded >20 stale-lock recovery, cancel/claim, double-retry, approve/cancel races, shutdown release, ownership loss) and `tests/integration/test_event_dispatch_postgres.py` (concurrent duplicate event dispatch, org isolation, distinct events, caller-owned rollback).
+  - **Redis (`TEST_RATE_LIMIT_REDIS_URL` & `TEST_AI_CACHE_REDIS_URL`):** `tests/integration/test_redis_integration.py` (isolated rate-limit and AI-cache Redis 7 checks; skipped in default local runs unless both env vars are set).
+- **Frontend Unit, Helper, Hardening & BFF Security Tests (`frontend/src/lib/__tests__/`):** `agents-and-qualify.test.mjs`, `ai-usage-helpers.test.mjs`, `app-shell.test.mjs`, `automation-display-helpers.test.mjs`, `automation-helpers.test.mjs`, `bff-security.test.mjs` (CSRF/origin enforcement, body bounds, proxy allowlist/path sanitization, query forwarding, `HttpOnly` cookie flags, logout/401 cookie clearing, and process-local in-memory rate-limit checks), `crm-helpers.test.mjs`, `dashboard-helpers.test.mjs`, `finance-helpers.test.mjs`, `notification-config.test.mjs`, `phase9-hardening.test.mjs`, `projects-helpers.test.mjs`, `settings-helpers.test.mjs`
 
-*Note: Full-suite totals and code coverage percentages are intentionally omitted here because no full-suite coverage run is executed by this README update. All AI/agent/graph tests mock Gemini responses.*
+*Note: Full-suite totals and code coverage percentages are intentionally omitted here because no test suite run is executed as part of documentation updates. Live PostgreSQL and Redis integration tests require external services and are skipped in default local runs. All AI/agent/graph tests mock Gemini responses.*
 
 ---
 
@@ -452,7 +457,8 @@ Edit `.env` with local values (never commit `.env`):
 - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`: required by `docker-compose.yml`
 - `DATABASE_URL`: note that `docker-compose.yml` maps host port **`5433`** → container **`5432`**, so point local `DATABASE_URL` to `localhost:5433` when using the provided Compose file
 - `FRONTEND_URL`: local frontend origin (e.g. `http://localhost:3000`)
-- Optional: `GOOGLE_CLIENT_ID` (for Google sign-in), `SMTP_*` (for verification/invitation/notification emails), `INVITATION_EXPIRE_HOURS` (default `72`), `AUTOMATION_NOTIFICATIONS_ENABLED` (default `false`; opt-in SMTP delivery for automation `send_notification` actions)
+- Optional: `GOOGLE_CLIENT_ID` (backend Google ID-token audience verification for Google Sign-In; endpoint returns `503` if unset), `SMTP_*` (for verification/invitation/notification emails), `INVITATION_EXPIRE_HOURS` (default `72`), `AUTOMATION_NOTIFICATIONS_ENABLED` (default `false`; opt-in SMTP delivery for automation `send_notification` actions)
+- Optional Redis features: `RATE_LIMIT_ENABLED`, `AI_QUOTA_ENABLED`, and `AI_CACHE_ENABLED` all default to `false` in `.env.example`, so local Redis is only needed if you turn those flags on.
 
 ### 3. Start PostgreSQL (Docker Compose)
 
@@ -473,13 +479,19 @@ alembic upgrade head
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-### 6. Install & Start Next.js Frontend (new PowerShell terminal)
+### 6. Configure & Start Next.js Frontend (new PowerShell terminal)
 
 ```powershell
 cd frontend
+Copy-Item .env.local.example .env.local
 npm install
 npm run dev
 ```
+
+Frontend environment notes (template: [`frontend/.env.local.example`](frontend/.env.local.example); never commit `frontend/.env.local`):
+- **Required baseline (defaults work locally):** `API_BASE_URL` (default `http://127.0.0.1:8000`), `API_V1_PREFIX` (default `/api/v1`), and `TRUST_PROXY_HEADERS` (default `false`).
+- **`PUBLIC_APP_ORIGIN`:** Optional in local development (Next.js falls back to the request origin, or `X-Forwarded-Proto`/`X-Forwarded-Host` only when `TRUST_PROXY_HEADERS=true`), and **required in production** (`NODE_ENV=production`) for BFF CSRF origin validation — missing or invalid values fail closed with HTTP `500`.
+- **Optional Google Sign-In:** Only if enabling Google Sign-In UI, set `NEXT_PUBLIC_GOOGLE_CLIENT_ID=<your-google-oauth-client-id>` in `frontend/.env.local` **and** set the matching `GOOGLE_CLIENT_ID=<your-google-oauth-client-id>` in root `.env` so FastAPI can verify the Google ID token audience. Leave both unset for email/password authentication only.
 
 *(If running Next.js on a non-default port such as `3001`, run `npm run dev -- --port 3001` and update `FRONTEND_URL` in root `.env` so verification and invitation links match.)*
 
