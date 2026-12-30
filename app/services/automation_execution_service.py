@@ -479,7 +479,11 @@ def get_automation_execution_summary(
         func.coalesce(
             func.sum(
                 case(
-                    (AutomationExecution.attempt_count >= AutomationExecution.max_attempts, 1),
+                    (
+                        (status == "failed")
+                        & (AutomationExecution.attempt_count >= AutomationExecution.max_attempts),
+                        1,
+                    ),
                     else_=0,
                 )
             ),

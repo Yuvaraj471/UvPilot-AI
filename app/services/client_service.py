@@ -5,7 +5,9 @@ from sqlalchemy.orm import Session
 
 from app.models.client import Client
 from app.models.organization_membership import OrganizationMembership
+from app.schemas.business_event import BusinessEvent
 from app.schemas.client import ClientCreate, ClientUpdate
+from app.services.event_trigger_service import dispatch_business_event
 
 
 def _validate_assigned_user(
@@ -49,6 +51,19 @@ def create_client(
 
     try:
         db.add(client)
+        db.flush()
+        dispatch_business_event(
+            db,
+            BusinessEvent(
+                event_id=f"client.created:{client.id}",
+                event_type="client.created",
+                organization_id=organization_id,
+                payload={
+                    "client_id": str(client.id),
+                },
+            ),
+            commit=False,
+        )
         db.commit()
         db.refresh(client)
     except Exception:

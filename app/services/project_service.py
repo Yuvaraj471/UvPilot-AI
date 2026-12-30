@@ -6,7 +6,9 @@ from sqlalchemy.orm import Session
 from app.models.client import Client
 from app.models.organization_membership import OrganizationMembership
 from app.models.project import Project
+from app.schemas.business_event import BusinessEvent
 from app.schemas.project import ProjectCreate, ProjectUpdate
+from app.services.event_trigger_service import dispatch_business_event
 
 
 def _validate_assigned_user(
@@ -69,6 +71,21 @@ def create_project(
 
     try:
         db.add(project)
+        db.flush()
+        dispatch_business_event(
+            db,
+            BusinessEvent(
+                event_id=f"project.created:{project.id}",
+                event_type="project.created",
+                organization_id=organization_id,
+                payload={
+                    "project_id": str(project.id),
+                    "status": project.status,
+                    "priority": project.priority,
+                },
+            ),
+            commit=False,
+        )
         db.commit()
         db.refresh(project)
     except Exception:

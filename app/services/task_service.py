@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -6,7 +7,9 @@ from sqlalchemy.orm import Session
 from app.models.organization_membership import OrganizationMembership
 from app.models.project import Project
 from app.models.task import Task
+from app.schemas.business_event import BusinessEvent
 from app.schemas.task import TaskCreate, TaskUpdate
+from app.services.event_trigger_service import dispatch_business_event
 
 
 def _validate_assigned_user(
@@ -152,10 +155,35 @@ def update_task(
             changes["assigned_to"],
         )
 
+    previous_status = task.status
+
     for field, value in changes.items():
         setattr(task, field, value)
 
+    completed_transition = previous_status != "completed" and task.status == "completed"
+    completed_at_utc = datetime.now(UTC) if completed_transition else None
+    if completed_at_utc is not None:
+        task.updated_at = completed_at_utc
+
     try:
+        if completed_at_utc is not None:
+            db.flush()
+            dispatch_business_event(
+                db,
+                BusinessEvent(
+                    event_id=f"task.completed:{task.id}:{completed_at_utc.isoformat()}",
+                    event_type="task.completed",
+                    organization_id=organization_id,
+                    payload={
+                        "task_id": str(task.id),
+                        "project_id": str(task.project_id),
+                        "previous_status": previous_status,
+                        "status": task.status,
+                    },
+                ),
+                commit=False,
+            )
+
         db.commit()
         db.refresh(task)
     except Exception:

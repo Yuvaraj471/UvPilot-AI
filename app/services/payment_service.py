@@ -6,7 +6,9 @@ from sqlalchemy.orm import Session
 from app.models.invoice import Invoice
 from app.models.organization_membership import OrganizationMembership
 from app.models.payment import Payment
+from app.schemas.business_event import BusinessEvent
 from app.schemas.payment import PaymentCreate
+from app.services.event_trigger_service import dispatch_business_event
 
 
 def _validate_created_by(
@@ -139,6 +141,25 @@ def create_payment(
             invoice.status = "paid"
         else:
             invoice.status = "partially_paid"
+
+        db.flush()
+        dispatch_business_event(
+            db,
+            BusinessEvent(
+                event_id=f"payment.received:{payment.id}",
+                event_type="payment.received",
+                organization_id=organization_id,
+                payload={
+                    "payment_id": str(payment.id),
+                    "invoice_id": str(invoice.id),
+                    "amount": str(payment.amount),
+                    "currency": invoice.currency,
+                    "payment_method": payment.payment_method,
+                    "invoice_status": invoice.status,
+                },
+            ),
+            commit=False,
+        )
 
         db.commit()
         db.refresh(payment)

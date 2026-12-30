@@ -21,8 +21,15 @@ logger = logging.getLogger(__name__)
 def dispatch_business_event(
     db: Session,
     event: BusinessEvent,
+    *,
+    commit: bool = True,
 ) -> list[AutomationExecution]:
-    """Create pending executions for workflows matching a business event."""
+    """Create executions for active workflows matching a business event.
+
+    When ``commit=False``, executions participate in the caller's active
+    database transaction without committing or rolling back the outer session.
+    Unexpected errors propagate so the caller can roll back atomically.
+    """
 
     workflows = db.scalars(
         select(AutomationWorkflow).where(
@@ -32,7 +39,7 @@ def dispatch_business_event(
         )
     ).all()
 
-    created_executions = []
+    created_executions: list[AutomationExecution] = []
 
     for workflow in workflows:
         workflow_id = workflow.id
@@ -43,10 +50,12 @@ def dispatch_business_event(
                 config = EventTriggerConfig.model_validate(workflow.trigger_config)
             except (ValidationError, ValueError) as exc:
                 logger.warning(
-                    "Skipping event workflow %s (org %s) with invalid trigger config: %s",
+                    "Skipping event workflow %s (org %s, event_type=%s) with invalid "
+                    "trigger config (error_type=%s).",
                     workflow_id,
                     organization_id,
-                    exc,
+                    event.event_type,
+                    type(exc).__name__,
                 )
                 continue
 
@@ -69,10 +78,12 @@ def dispatch_business_event(
                 policy = get_automation_action_policy(action_config)
             except ValueError as exc:
                 logger.warning(
-                    "Skipping event workflow %s (org %s) with invalid action policy: %s",
+                    "Skipping event workflow %s (org %s, event_type=%s) with invalid "
+                    "action policy (error_type=%s).",
                     workflow_id,
                     organization_id,
-                    exc,
+                    event.event_type,
+                    type(exc).__name__,
                 )
                 continue
 
@@ -88,7 +99,7 @@ def dispatch_business_event(
                     "trigger_type": "event",
                     "event_id": event.event_id,
                     "event_type": event.event_type,
-                    "payload": event.payload,
+                    "payload": deepcopy(event.payload),
                 },
             )
 
@@ -106,22 +117,31 @@ def dispatch_business_event(
                 )
                 if duplicate is not None:
                     continue
-                logger.exception(
-                    "Integrity error dispatching event workflow %s (org %s).",
+                logger.error(
+                    "Integrity error dispatching event workflow %s (org %s, event_type=%s).",
                     workflow_id,
                     organization_id,
+                    event.event_type,
                 )
+                if not commit:
+                    raise
                 continue
 
-            db.commit()
-            db.refresh(execution)
+            if commit:
+                db.commit()
+                db.refresh(execution)
+
             created_executions.append(execution)
-        except Exception:
+        except Exception as exc:
+            if not commit:
+                raise
             db.rollback()
-            logger.exception(
-                "Failed to dispatch event workflow %s (org %s).",
+            logger.error(
+                "Failed to dispatch event workflow %s (org %s, event_type=%s, error_type=%s).",
                 workflow_id,
                 organization_id,
+                event.event_type,
+                type(exc).__name__,
             )
             continue
 

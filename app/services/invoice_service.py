@@ -8,7 +8,9 @@ from app.models.client import Client
 from app.models.invoice import Invoice
 from app.models.invoice_item import InvoiceItem
 from app.models.organization_membership import OrganizationMembership
+from app.schemas.business_event import BusinessEvent
 from app.schemas.invoice import InvoiceCreate, InvoiceItemCreate, InvoiceUpdate
+from app.services.event_trigger_service import dispatch_business_event
 
 CENT = Decimal("0.01")
 
@@ -122,6 +124,25 @@ def create_invoice(
                 )
                 for item in invoice_data.items
             ]
+        )
+
+        db.flush()
+        dispatch_business_event(
+            db,
+            BusinessEvent(
+                event_id=f"invoice.created:{invoice.id}",
+                event_type="invoice.created",
+                organization_id=organization_id,
+                payload={
+                    "invoice_id": str(invoice.id),
+                    "client_id": str(invoice.client_id),
+                    "invoice_number": invoice.invoice_number,
+                    "currency": invoice.currency,
+                    "total_amount": str(invoice.total_amount),
+                    "status": invoice.status,
+                },
+            ),
+            commit=False,
         )
 
         db.commit()

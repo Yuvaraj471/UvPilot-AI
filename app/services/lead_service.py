@@ -6,7 +6,9 @@ from sqlalchemy.orm import Session
 from app.models.client import Client
 from app.models.lead import Lead
 from app.models.organization_membership import OrganizationMembership
+from app.schemas.business_event import BusinessEvent
 from app.schemas.lead import LeadCreate, LeadUpdate
+from app.services.event_trigger_service import dispatch_business_event
 
 
 def _validate_assigned_user(
@@ -50,6 +52,20 @@ def create_lead(
 
     try:
         db.add(lead)
+        db.flush()
+        dispatch_business_event(
+            db,
+            BusinessEvent(
+                event_id=f"lead.created:{lead.id}",
+                event_type="lead.created",
+                organization_id=organization_id,
+                payload={
+                    "lead_id": str(lead.id),
+                    "status": lead.status,
+                },
+            ),
+            commit=False,
+        )
         db.commit()
         db.refresh(lead)
     except Exception:
@@ -185,6 +201,21 @@ def convert_lead_to_client(
 
         lead.status = "converted"
         lead.converted_client_id = client.id
+
+        dispatch_business_event(
+            db,
+            BusinessEvent(
+                event_id=f"client.created:{client.id}",
+                event_type="client.created",
+                organization_id=lead.organization_id,
+                payload={
+                    "client_id": str(client.id),
+                    "source": "lead_conversion",
+                    "lead_id": str(lead.id),
+                },
+            ),
+            commit=False,
+        )
 
         db.commit()
         db.refresh(client)

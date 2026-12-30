@@ -1585,3 +1585,104 @@ def test_execution_summary_aggregates_statuses_retries_stale_and_isolates_orgs(
     assert data_b["pending"] == 0
     assert data_b["oldest_pending_at"] is None
     assert data_b["oldest_running_at"] is None
+
+
+def test_execution_summary_exhausted_attempts_counts_only_failed(
+    client,
+    monkeypatch,
+    test_db,
+):
+    _, org_a, owner_a_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "exhausted-a-owner@example.com",
+        "Exhausted Org A",
+        "exhausted-a-org@example.com",
+    )
+    _, org_b, owner_b_headers = create_owner_organization(
+        client,
+        monkeypatch,
+        "exhausted-b-owner@example.com",
+        "Exhausted Org B",
+        "exhausted-b-org@example.com",
+    )
+
+    wf_a = create_workflow(client, owner_a_headers).json()["id"]
+    wf_b = create_workflow(client, owner_b_headers).json()["id"]
+    now = datetime.now(UTC)
+
+    db = test_db()
+    try:
+        db.add_all(
+            [
+                # Failed at max attempts: MUST be counted.
+                AutomationExecution(
+                    organization_id=UUID(org_a.json()["id"]),
+                    workflow_id=UUID(wf_a),
+                    status="failed",
+                    action_snapshot={"action": "read_business_data"},
+                    attempt_count=3,
+                    max_attempts=3,
+                    completed_at=now,
+                ),
+                # Failed below max attempts: MUST NOT be counted.
+                AutomationExecution(
+                    organization_id=UUID(org_a.json()["id"]),
+                    workflow_id=UUID(wf_a),
+                    status="failed",
+                    action_snapshot={"action": "read_business_data"},
+                    attempt_count=2,
+                    max_attempts=3,
+                    completed_at=now,
+                ),
+                # Completed at max attempts: MUST NOT be counted.
+                AutomationExecution(
+                    organization_id=UUID(org_a.json()["id"]),
+                    workflow_id=UUID(wf_a),
+                    status="completed",
+                    action_snapshot={"action": "read_business_data"},
+                    attempt_count=3,
+                    max_attempts=3,
+                    completed_at=now,
+                ),
+                # Cancelled at max attempts: MUST NOT be counted.
+                AutomationExecution(
+                    organization_id=UUID(org_a.json()["id"]),
+                    workflow_id=UUID(wf_a),
+                    status="cancelled",
+                    action_snapshot={"action": "read_business_data"},
+                    attempt_count=3,
+                    max_attempts=3,
+                    completed_at=now,
+                ),
+                # Org B failed at max attempts: MUST NOT leak into Org A.
+                AutomationExecution(
+                    organization_id=UUID(org_b.json()["id"]),
+                    workflow_id=UUID(wf_b),
+                    status="failed",
+                    action_snapshot={"action": "read_business_data"},
+                    attempt_count=3,
+                    max_attempts=3,
+                    completed_at=now,
+                ),
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    resp_a = client.get("/api/v1/automations/executions/summary", headers=owner_a_headers)
+    assert resp_a.status_code == 200, resp_a.text
+    data_a = resp_a.json()
+    assert data_a["total"] == 4
+    assert data_a["failed"] == 2
+    assert data_a["completed"] == 1
+    assert data_a["cancelled"] == 1
+    assert data_a["exhausted_attempts"] == 1
+
+    resp_b = client.get("/api/v1/automations/executions/summary", headers=owner_b_headers)
+    assert resp_b.status_code == 200, resp_b.text
+    data_b = resp_b.json()
+    assert data_b["total"] == 1
+    assert data_b["failed"] == 1
+    assert data_b["exhausted_attempts"] == 1
