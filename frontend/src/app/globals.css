@@ -102,4 +102,15 @@ body {
   html {
     scroll-behavior: auto;
   }
+
+  .animate-spin,
+  .animate-pulse {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
 }
