@@ -3,6 +3,7 @@ import {
   AUTH_BODY_LIMIT_BYTES,
   enforceRateLimit,
   enforceSameOrigin,
+  getTrustedClientIp,
   RATE_LIMIT_RULES,
   readBoundedJson,
 } from "@/lib/request-security";
@@ -26,6 +27,7 @@ export async function POST(request: NextRequest) {
     const backendRes = await fetchFastApi("/auth/verify-email", {
       method: "POST",
       body: bodyResult.data,
+      trustedClientIp: getTrustedClientIp(request),
     });
     return relayBackendResponse(backendRes);
   } catch {

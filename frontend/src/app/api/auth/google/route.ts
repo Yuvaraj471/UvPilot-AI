@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   enforceRateLimit,
   enforceSameOrigin,
+  getTrustedClientIp,
   GOOGLE_AUTH_BODY_LIMIT_BYTES,
   RATE_LIMIT_RULES,
   readBoundedJson,
@@ -27,6 +28,7 @@ export async function POST(request: NextRequest) {
     const backendRes = await fetchFastApi("/auth/google", {
       method: "POST",
       body: bodyResult.data,
+      trustedClientIp: getTrustedClientIp(request),
     });
 
     if (!backendRes.ok) {

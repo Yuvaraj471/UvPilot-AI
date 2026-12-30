@@ -149,12 +149,20 @@ function LoginForm() {
         </div>
 
         <div>
-          <label
-            htmlFor="login-password"
-            className="block text-xs font-medium text-navy-900"
-          >
-            Password
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="login-password"
+              className="block text-xs font-medium text-navy-900"
+            >
+              Password
+            </label>
+            <Link
+              href="/forgot-password"
+              className="text-xs font-medium text-ink-secondary underline-offset-4 hover:text-navy-900 hover:underline"
+            >
+              Forgot password?
+            </Link>
+          </div>
           <input
             id="login-password"
             type="password"

@@ -1,5 +1,7 @@
 import "server-only";
 
+import { createHmac } from "node:crypto";
+import { isIP } from "node:net";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
@@ -12,6 +14,23 @@ import {
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REQUEST_ID_HEADER = "x-request-id";
+const SAFE_REQUEST_ID_REGEX = /^[A-Za-z0-9._-]{1,64}$/;
+
+function attachBackendRequestId(res: NextResponse, backendRes: Response): void {
+  const requestId = backendRes.headers.get(REQUEST_ID_HEADER)?.trim();
+  if (requestId && SAFE_REQUEST_ID_REGEX.test(requestId)) {
+    res.headers.set("X-Request-ID", requestId);
+  }
+}
+
+function attachRetryAfter(res: NextResponse, backendRes: Response): void {
+  if (backendRes.status !== 429) return;
+  const raw = backendRes.headers.get("retry-after")?.trim();
+  if (raw && /^\d{1,6}$/.test(raw)) {
+    res.headers.set("Retry-After", raw);
+  }
+}
 
 export function isValidUuid(value: string | null | undefined): value is string {
   return typeof value === "string" && UUID_REGEX.test(value);
@@ -70,7 +89,28 @@ export interface BackendFetchOptions {
   body?: unknown;
   token?: string | null;
   organizationId?: string | null;
+  trustedClientIp?: string | null;
   signal?: AbortSignal;
+}
+
+export function buildSignedClientIpHeaders(
+  clientIp: string | null | undefined,
+  nowEpochSeconds?: number
+): Record<string, string> {
+  const secret = process.env.INTERNAL_PROXY_SECRET?.trim();
+  const normalizedIp = clientIp?.trim();
+  if (!secret || !normalizedIp || normalizedIp.length > 64 || isIP(normalizedIp) === 0) {
+    return {};
+  }
+  const ts = Math.floor(nowEpochSeconds ?? Date.now() / 1000);
+  const sig = createHmac("sha256", secret)
+    .update(`${ts}:${normalizedIp}`)
+    .digest("hex");
+  return {
+    "X-UvPilot-Client-IP": normalizedIp,
+    "X-UvPilot-Client-TS": String(ts),
+    "X-UvPilot-Client-Sig": sig,
+  };
 }
 
 export async function fetchFastApi(
@@ -92,6 +132,11 @@ export async function fetchFastApi(
     headers.set("X-Organization-ID", options.organizationId);
   }
 
+  const signedClientHeaders = buildSignedClientIpHeaders(options.trustedClientIp);
+  for (const [key, value] of Object.entries(signedClientHeaders)) {
+    headers.set(key, value);
+  }
+
   let body: BodyInit | undefined;
   if (options.body !== undefined) {
     headers.set("Content-Type", "application/json");
@@ -109,13 +154,17 @@ export async function fetchFastApi(
 
 export async function relayBackendResponse(backendRes: Response): Promise<NextResponse> {
   if (backendRes.status === 204) {
-    return new NextResponse(null, { status: 204 });
+    const res = new NextResponse(null, { status: 204 });
+    attachBackendRequestId(res, backendRes);
+    return res;
   }
 
   const contentType = backendRes.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {
     const data = await backendRes.json();
     const res = NextResponse.json(data, { status: backendRes.status });
+    attachBackendRequestId(res, backendRes);
+    attachRetryAfter(res, backendRes);
     if (backendRes.status === 401) {
       clearAuthCookies(res);
     }
@@ -127,6 +176,8 @@ export async function relayBackendResponse(backendRes: Response): Promise<NextRe
     { detail: text || backendRes.statusText || "Request failed." },
     { status: backendRes.status }
   );
+  attachBackendRequestId(res, backendRes);
+  attachRetryAfter(res, backendRes);
   if (backendRes.status === 401) {
     clearAuthCookies(res);
   }

@@ -24,6 +24,14 @@ const ALLOWED_ROOT_SEGMENTS = new Set([
   "payments",
   "automations",
   "analytics",
+  "agents",
+]);
+
+const ALLOWED_AGENT_SLUGS = new Set([
+  "lead",
+  "project",
+  "finance",
+  "operations",
 ]);
 
 function isSafeSegment(segment: string): boolean {
@@ -76,6 +84,18 @@ async function handleProxy(
 
   if (!ALLOWED_ROOT_SEGMENTS.has(path[0]) || !path.every(isSafeSegment)) {
     return NextResponse.json({ detail: "Disallowed API route." }, { status: 403 });
+  }
+
+  if (path[0] === "agents") {
+    if (path.length !== 2 || !ALLOWED_AGENT_SLUGS.has(path[1])) {
+      return NextResponse.json({ detail: "Disallowed API route." }, { status: 403 });
+    }
+    if (request.method !== "POST") {
+      return NextResponse.json(
+        { detail: "Method not allowed." },
+        { status: 405, headers: { Allow: "POST" } }
+      );
+    }
   }
 
   const search = request.nextUrl.search;

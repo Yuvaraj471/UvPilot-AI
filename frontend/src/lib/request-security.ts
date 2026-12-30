@@ -26,6 +26,16 @@ export const RATE_LIMIT_RULES = {
     limit: 5,
     windowMs: 15 * 60 * 1000,
   },
+  forgotPassword: {
+    bucket: "auth:forgot-password",
+    limit: 5,
+    windowMs: 15 * 60 * 1000,
+  },
+  resetPassword: {
+    bucket: "auth:reset-password",
+    limit: 10,
+    windowMs: 15 * 60 * 1000,
+  },
 } as const satisfies Record<string, RateLimitRule>;
 
 interface RateBucketEntry {
@@ -53,17 +63,28 @@ export function shouldTrustProxyHeaders(): boolean {
   return process.env.TRUST_PROXY_HEADERS?.trim().toLowerCase() === "true";
 }
 
+export function getTrustedClientIp(request: NextRequest): string | null {
+  if (!shouldTrustProxyHeaders()) {
+    return null;
+  }
+
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  if (forwardedFor) {
+    const firstIp = forwardedFor.split(",")[0]?.trim();
+    if (firstIp) return firstIp.slice(0, 64);
+  }
+
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp.slice(0, 64);
+
+  return null;
+}
+
 function getClientKey(request: NextRequest): string {
   // Only trust forwarded IP headers when explicitly configured behind a trusted proxy.
-  if (shouldTrustProxyHeaders()) {
-    const forwardedFor = request.headers.get("x-forwarded-for");
-    if (forwardedFor) {
-      const firstIp = forwardedFor.split(",")[0]?.trim();
-      if (firstIp) return firstIp.slice(0, 64);
-    }
-
-    const realIp = request.headers.get("x-real-ip")?.trim();
-    if (realIp) return realIp.slice(0, 64);
+  const trustedIp = getTrustedClientIp(request);
+  if (trustedIp) {
+    return trustedIp;
   }
 
   // Without a trusted proxy, fall back to a shared non-spoofable key so

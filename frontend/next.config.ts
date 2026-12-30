@@ -4,6 +4,20 @@ const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:800
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  output: "standalone",
+  async headers() {
+    return [
+      {
+        source: "/reset-password",
+        headers: [
+          {
+            key: "Referrer-Policy",
+            value: "no-referrer",
+          },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     if (!process.env.ENABLE_BACKEND_PROXY) {
       return [];

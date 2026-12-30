@@ -3,12 +3,19 @@ import type { FastApiErrorPayload } from "@/types/api";
 export class ApiError extends Error {
   status: number;
   payload: FastApiErrorPayload | null;
+  retryAfterSeconds: number | null;
 
-  constructor(status: number, message: string, payload: FastApiErrorPayload | null = null) {
+  constructor(
+    status: number,
+    message: string,
+    payload: FastApiErrorPayload | null = null,
+    retryAfterSeconds: number | null = null
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.payload = payload;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -120,7 +127,13 @@ export async function apiRequest<T>(
       onUnauthorizedHandler();
     }
 
-    throw new ApiError(response.status, message, errorPayload);
+    const rawRetryAfter = response.headers.get("retry-after")?.trim();
+    const parsedRetryAfter =
+      rawRetryAfter && /^\d{1,6}$/.test(rawRetryAfter)
+        ? Number.parseInt(rawRetryAfter, 10)
+        : null;
+
+    throw new ApiError(response.status, message, errorPayload, parsedRetryAfter);
   }
 
   return payload as T;
