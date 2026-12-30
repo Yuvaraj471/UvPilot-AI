@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import {
   Bar,
   BarChart,
@@ -33,6 +34,7 @@ export function FinancialSummaryChart({
   onSelectCurrency,
   loading,
 }: FinancialSummaryChartProps) {
+  const summaryId = useId();
   const activeMetric =
     metrics.find((m) => m.currency.toUpperCase() === selectedCurrency?.toUpperCase()) ??
     metrics[0] ??
@@ -130,10 +132,14 @@ export function FinancialSummaryChart({
       ) : (
         <div className="mt-5 flex flex-1 flex-col justify-between gap-4">
           <div
-            role="img"
-            aria-label={buildFinancialChartAriaSummary(activeMetric, formatMoney)}
+            role="group"
+            aria-labelledby="financial-summary-heading"
+            aria-describedby={summaryId}
             className="h-[220px] w-full sm:h-[240px]"
           >
+            <p id={summaryId} className="sr-only">
+              {buildFinancialChartAriaSummary(activeMetric, formatMoney)}
+            </p>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={chartData}
@@ -165,10 +171,19 @@ export function FinancialSummaryChart({
                     color: "#FBF8F3",
                     fontSize: "12px",
                   }}
-                  formatter={(value: number) => [
-                    formatMoney(value, activeMetric.currency),
-                    "Total",
-                  ]}
+                  formatter={(value) => {
+                    if (typeof value === "number" && Number.isFinite(value)) {
+                      return [formatMoney(value, activeMetric.currency), "Total"];
+                    }
+                    if (typeof value === "string" && value.trim() !== "") {
+                      const parsed = Number(value);
+                      if (Number.isFinite(parsed)) {
+                        return [formatMoney(parsed, activeMetric.currency), "Total"];
+                      }
+                      return [value, "Total"];
+                    }
+                    return ["—", "Total"];
+                  }}
                 />
                 <Bar dataKey="value" radius={[6, 6, 0, 0]} maxBarSize={56}>
                   {chartData.map((entry) => (
