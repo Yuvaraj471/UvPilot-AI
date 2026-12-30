@@ -23,7 +23,7 @@
 <p>
   <img src="https://img.shields.io/badge/PYTHON-%3E%3D3.11-0D0D0D?style=for-the-badge&logo=python&logoColor=FF6B00&labelColor=0D0D0D&color=FF6B00" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/FASTAPI-%3E%3D0.115-0D0D0D?style=for-the-badge&logo=fastapi&logoColor=FFAA00&labelColor=0D0D0D&color=FFAA00" alt="FastAPI" />
-  <img src="https://img.shields.io/badge/NEXT.JS-15.3-0D0D0D?style=for-the-badge&logo=nextdotjs&logoColor=FFF1D6&labelColor=0D0D0D&color=FF6B00" alt="Next.js 15" />
+  <img src="https://img.shields.io/badge/NEXT.JS-16.5-0D0D0D?style=for-the-badge&logo=nextdotjs&logoColor=FFF1D6&labelColor=0D0D0D&color=FF6B00" alt="Next.js 16" />
   <img src="https://img.shields.io/badge/POSTGRESQL-17-0D0D0D?style=for-the-badge&logo=postgresql&logoColor=FFAA00&labelColor=0D0D0D&color=FFAA00" alt="PostgreSQL 17" />
   <img src="https://img.shields.io/badge/GEMINI-GENAI-0D0D0D?style=for-the-badge&logo=googlegemini&logoColor=FF6B00&labelColor=0D0D0D&color=FF6B00" alt="Google Gemini" />
   <img src="https://img.shields.io/badge/LANGGRAPH-1.3-0D0D0D?style=for-the-badge&labelColor=0D0D0D&color=FFAA00" alt="LangGraph" />
@@ -38,7 +38,7 @@
     <img src="https://img.shields.io/badge/LINKEDIN-YUVARAJ%20D-0D0D0D?style=flat-square&logo=linkedin&logoColor=FFF1D6&labelColor=0D0D0D&color=FFAA00" alt="LinkedIn Yuvaraj D" />
   </a>
   <img src="https://img.shields.io/badge/VERSION-0.1.0-0D0D0D?style=flat-square&labelColor=0D0D0D&color=FF6B00" alt="Version 0.1.0" />
-  <img src="https://img.shields.io/badge/LICENSE-UNSPECIFIED-0D0D0D?style=flat-square&labelColor=0D0D0D&color=526075" alt="License" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-0D0D0D?style=flat-square&labelColor=0D0D0D&color=FFAA00" alt="MIT License" /></a>
 </p>
 
 <p>
@@ -85,11 +85,11 @@ Instead of treating AI as an unconstrained chatbot with direct write access, UvP
 | **`02`** | **CRM — Leads & Clients** | `ONLINE` | Full CRUD for leads and clients (with role-gated delete), search, status filtering, pagination, lead-to-client conversion (`POST /leads/{id}/convert`), and responsive desktop-table / mobile-card layouts. |
 | **`03`** | **Projects & Tasks** | `ONLINE` | Project and task CRUD, client association, member task assignment, status/priority tracking, cascading task deletion warning on project removal, URL-synced workspace tabs, and role-verification gating. |
 | **`04`** | **Finance & Invoicing** | `ONLINE` | Itemized invoice creation and draft editing, invoice issuing (`POST /invoices/{id}/send`), full/partial payment recording, expense CRUD + optional project linking + irreversible voiding, and multi-currency display (`₹` Indian grouping for `INR`) without conversion. |
-| **`05`** | **Workflow Automations** | `ONLINE` | Workflow CRUD, activate/deactivate controls, manual/scheduled/event trigger configuration validation, execution creation and history, paginated audit logs, and browser-history-safe URL filters. |
+| **`05`** | **Workflow Automations** | `ONLINE` | Workflow CRUD, activate/deactivate controls, manual/scheduled/event trigger configuration validation, execution creation/history, execution summary metrics, cancellation/manual retry, paginated audit logs, background runner (`15s` tick), opt-in SMTP notification delivery (`AUTOMATION_NOTIFICATIONS_ENABLED=false` by default), and browser-history-safe URL filters. |
 | **`06`** | **Approvals Queue** | `ONLINE` | Dedicated `/app/approvals` governance workspace with `Needs Review` and `Decision History` tabs, row-locked approve/reject actions, mandatory rejection reasons, self-approval blocking, review drawer with logs, and `403` role re-verification. |
 | **`07`** | **Business Insights** | `ONLINE` | Dedicated `/app/insights` workspace (and compact dashboard card on `/app`) combining deterministic `GET /analytics` metrics, all-currencies breakdown table, and user-triggered Google Gemini briefings via `GET /analytics/insights` with clipboard copy and data disclosure. |
-| **`08`** | **Specialized AI Agents** | `PARTIAL` | Central 5-agent directory and detail drawer inside `/app/insights?tab=agents`. **1 of 5** (`Insights Agent`) is exposed over HTTP; **4 of 5** (`Lead`, `Project`, `Finance`, `Operations`) are backend Python foundations without HTTP endpoints. |
-| **`09`** | **LangGraph Lead Qualification** | `FOUNDATION` | Standalone compiled state graph (`START -> classify_lead -> hot/warm/cold -> END`) returning static recommendation text. Not yet exposed via HTTP or connected to live CRM workflows. |
+| **`08`** | **Specialized AI Agents** | `ONLINE` | Central 5-agent directory, detail drawer, and interactive runner inside `/app/insights?tab=agents`. **5 of 5** (`Insights`, `Lead`, `Project`, `Finance`, `Operations`) are exposed over authenticated HTTP APIs with role checks, Redis quotas, and advisory-only outputs. |
+| **`09`** | **LangGraph Lead Qualification** | `ONLINE` | Integrated via the approval-required `qualify_lead_ai` automation action (`medium` risk, human approval mandatory, advisory-only, structured `status`/`source`/`company` fields only — `lead.notes` excluded). |
 | **`10`** | **RBAC & Security** | `ONLINE` | Organization-scoped isolation (`X-Organization-ID` + active org/membership check), `owner`/`admin`/`manager`/`staff` dependencies, self-approval prevention, CSRF/Origin validation, body-size limits, and bounded rate limiting on Next.js auth/proxy routes. |
 
 ---
@@ -104,17 +104,17 @@ Instead of treating AI as an unconstrained chatbot with direct write access, UvP
 ║  AGENT / ENGINE   ║  BACKEND MODULE  ║  HTTP EXPOSURE  ║  LIVE IN UI?    ║
 ╠═══════════════════╬══════════════════╬═════════════════╬═════════════════╣
 ║  Insights Agent   ║  insights_agent  ║  LIVE API       ║  YES (On-demand)║
-║  Lead Agent       ║  lead_agent      ║  NONE           ║  CATALOG ONLY   ║
-║  Project Agent    ║  project_agent   ║  NONE           ║  CATALOG ONLY   ║
-║  Finance Agent    ║  finance_agent   ║  NONE           ║  CATALOG ONLY   ║
-║  Operations Agent ║  operations_agt  ║  NONE           ║  CATALOG ONLY   ║
-║  LangGraph Flow   ║  app/graph/*     ║  NONE           ║  CATALOG ONLY   ║
-║  Event Dispatcher ║  event_trigger   ║  NONE           ║  NOT WIRED      ║
+║  Lead Agent       ║  lead_agent      ║  LIVE API       ║  YES (On-demand)║
+║  Project Agent    ║  project_agent   ║  LIVE API       ║  YES (On-demand)║
+║  Finance Agent    ║  finance_agent   ║  LIVE API       ║  YES (On-demand)║
+║  Operations Agent ║  operations_agt  ║  LIVE API       ║  YES (On-demand)║
+║  LangGraph Flow   ║  app/graph/*     ║  qualify_lead_ai║  Approval-Req'd ║
+║  Event Dispatcher ║  event_trigger   ║  SERVICE-WIRED  ║  YES (6 events) ║
 ╚═══════════════════╩══════════════════╩═════════════════╩═════════════════╝
 ```
 
 ### Shared Agent Execution Architecture
-- **LLM Client (`app/core/llm.py`):** Cached `ChatGoogleGenerativeAI` instance configured via `GEMINI_API_KEY` (`SecretStr`) and `GEMINI_MODEL` (default in `app/core/config.py`: `gemini-3.5-flash-lite`).
+- **LLM Client (`app/core/llm.py`):** Cached `ChatGoogleGenerativeAI` instance configured via `GEMINI_API_KEY` (`SecretStr`), `GEMINI_MODEL` (default: `gemini-3.5-flash-lite`), `GEMINI_TIMEOUT_SECONDS` (default: `30.0`), `GEMINI_MAX_RETRIES` (default: `2`), and `GEMINI_MAX_OUTPUT_TOKENS` (default: `2048`). Upstream Gemini/LangChain failures on insights requests are mapped cleanly to `429`/`504`/`503`/`502` without exposing raw provider details.
 - **Shared Runner (`app/agents/base.py`):** LRU-cached `ChatPromptTemplate | model.with_structured_output(response_schema)` chain returning validated `AgentAnalysisResponse` (`summary`, `findings`, `recommendations`, `confidence` in `0.0–1.0`).
 - **Lead Classification (`app/services/ai_service.py`):** Dedicated structured-output Gemini chain returning `LeadClassificationResponse` (`priority: hot | warm | cold`, `reasoning`, `confidence`).
 - **Tools Layer (`app/tools/`):** Currently empty (`__init__.py` only) — agents do not perform autonomous tool-calling against the database.
@@ -124,17 +124,18 @@ Instead of treating AI as an unconstrained chatbot with direct write access, UvP
    - Wired to `GET /api/v1/analytics/insights` via `app/services/business_insights_service.py`.
    - Receives serialized aggregate JSON (`BusinessAnalyticsResponse`) — never individual client, lead, invoice, project, task, or team-member records.
    - Read-only and on-demand only; outputs are **not** persisted in PostgreSQL.
-2. **Lead, Project, Finance, and Operations Agents — BACKEND FOUNDATIONS:**
-   - Prompts and structured runners exist and are unit-tested with mocks.
-   - **No HTTP routers** and **no database context-builder services** exist for these four agents. They cannot be executed from the frontend today.
-3. **LangGraph Lead Qualification Graph (`app/graph/lead_qualification_graph.py`) — STANDALONE:**
+2. **Lead, Project, Finance, and Operations Agents — LIVE:**
+   - Exposed at `POST /api/v1/agents/{lead,project,finance,operations}` via `app/api/v1/agents.py` and `app/services/ai_agent_service.py` (with interactive UI in `/app/insights?tab=agents`).
+   - Protected by RBAC (`staff` limited to `project`), per-user rate limits (`20/min`), single-point Redis AI quotas, and safe provider error mapping (`429`/`502`/`503`/`504`). Lead `lead_id` mode excludes `lead.notes` and direct PII fields.
+3. **LangGraph Lead Qualification Graph (`app/graph/lead_qualification_graph.py`) — INTEGRATED (`qualify_lead_ai`):**
    - State (`LeadQualificationState`): `enquiry`, `priority`, `reasoning`, `confidence`, `recommendation`.
    - Nodes & routing: `classify_lead` (Gemini) → `route_by_priority` (deterministic) → `handle_hot_lead` / `handle_warm_lead` / `handle_cold_lead` (static recommendation strings) → `END`.
-   - Not invoked anywhere inside the running FastAPI application.
-4. **Business Event Dispatcher (`app/services/event_trigger_service.py`) — UNWIRED:**
-   - Defines validated event schema `BusinessEvent` (`lead.created`, `client.created`, `project.created`, `task.completed`, `invoice.created`, `payment.received`) and idempotent `dispatch_business_event`.
-   - Action policies (`app/services/automation_policy_service.py`): `send_notification` (`high` risk, approval required) and `read_business_data` (`low` risk, no approval required).
-   - Not currently invoked by CRM, Projects/Tasks, or Finance write services.
+   - Invoked by the approval-required `qualify_lead_ai` automation action (`medium` risk, human approval mandatory, advisory-only, `lead.notes` excluded, zero CRM/notification mutations).
+4. **Business Event Dispatcher (`app/services/event_trigger_service.py`) — SERVICE-WIRED:**
+   - Defines validated event schema `BusinessEvent` and idempotent `dispatch_business_event(..., commit=False)`, invoked inside the owning database transaction of `lead_service`, `client_service`, `project_service`, `task_service`, `invoice_service`, and `payment_service`.
+   - Wired events: `lead.created` (lead creation), `client.created` (direct client creation and lead conversion), `project.created` (project creation), `task.completed` (only on transition from non-completed → `completed`, using a UTC microsecond occurrence ID so reopen/re-complete cycles remain distinct), `invoice.created` (draft invoice creation, not updates/sends), and `payment.received` (after valid payment recording only).
+   - Action policies (`app/services/automation_policy_service.py`): `send_notification` (`high` risk, approval required → `awaiting_approval`), `qualify_lead_ai` (`medium` risk, approval required → `awaiting_approval`, advisory-only), and `read_business_data` (`low` risk, no approval required → `pending`).
+   - Duplicate event deliveries are deduplicated per `(organization_id, workflow_id, trigger_event_id)` via `uq_automation_execution_event` using savepoints; unexpected dispatch failures roll back the business transaction atomically. External side effects (e.g. SMTP when enabled) remain at-least-once.
 
 ---
 
@@ -144,15 +145,15 @@ Instead of treating AI as an unconstrained chatbot with direct write access, UvP
 ```mermaid
 flowchart TD
     Browser["Browser Client (Desktop / Tablet / Mobile)"]
-    NextUI["Next.js 15 App Router UI"]
+    NextUI["Next.js 16 App Router UI"]
     BFF["Next.js BFF Proxy (/api/auth and /api/backend) — HttpOnly Cookies, CSRF, Rate Limit"]
     FastAPI["FastAPI REST API (/api/v1) — JWT Auth, X-Organization-ID, RBAC"]
 
     PG[("PostgreSQL 17 (SQLAlchemy 2 + Alembic)")]
     Gemini["Google Gemini API (langchain-google-genai)"]
-    LangChain["LangChain / LangGraph (Insights LIVE · 4 Agents + Lead Graph Foundation)"]
-    Auto["Automation & Approval Services (Policies, Audit Logs, APScheduler 60s)"]
-    SMTP["SMTP Email Service (Verification & Invitations)"]
+    LangChain["LangChain / LangGraph (5 Live AI Agents + qualify_lead_ai Workflow)"]
+    Auto["Automation Runner & Scheduler (APScheduler: 60s dispatch, 15s runner)"]
+    SMTP["SMTP Email Service (Auth, Invites, Opt-in Notifications)"]
 
     Browser --> NextUI
     NextUI --> BFF
@@ -204,7 +205,7 @@ All versions below are verified directly from [`pyproject.toml`](pyproject.toml)
 | **Auth & Crypto** | PyJWT, pwdlib (Argon2), google-auth | `PyJWT>=2.10.1`, `pwdlib[argon2]>=0.2.1`, `google-auth>=2.40.0` |
 | **Scheduling** | APScheduler | `APScheduler>=3.11.0,<4.0.0` |
 | **AI & Orchestration** | Google GenAI, LangChain, LangGraph | `google-genai>=1.0.0`, `langchain>=1.7.0,<2.0.0`, `langchain-google-genai>=4.6.1,<5.0.0`, `langgraph>=1.3.4,<2.0.0` |
-| **Frontend Framework** | Next.js + React | `next@^15.3.3`, `react@^19.1.0`, `react-dom@^19.1.0` |
+| **Frontend Framework** | Next.js + React | `next@^16.5.3`, `react@^19.1.0`, `react-dom@^19.1.0` |
 | **Language (Frontend)** | TypeScript | `^5.8.3` |
 | **Styling & UI** | Tailwind CSS, Radix UI, Lucide, CVA | `tailwindcss@^4.1.4`, `lucide-react@^0.487.0`, `class-variance-authority@^0.7.1` |
 | **Charts & Motion** | Recharts, Framer Motion | `recharts@^2.15.3`, `framer-motion@^12.6.3` |
@@ -215,7 +216,7 @@ All versions below are verified directly from [`pyproject.toml`](pyproject.toml)
 <a id="api-matrix"></a>
 ## `> STAGE 07 // API DOCUMENTATION`
 
-Base prefix: **`/api/v1`** (interactive OpenAPI docs available locally at `/api/v1/docs` and `/api/v1/redoc`).
+Base prefix: **`/api/v1`** (interactive OpenAPI docs available in `development`/`testing` at `/api/v1/docs` and `/api/v1/redoc`; disabled automatically when `APP_ENV=production`).
 
 Organization-scoped endpoints require both authentication (`Authorization: Bearer <jwt>`, injected automatically by the Next.js BFF proxy from the `HttpOnly` cookie) and the **`X-Organization-ID`** UUID header.
 
@@ -223,6 +224,7 @@ Organization-scoped endpoints require both authentication (`Authorization: Beare
 | Method | Path | Auth / Roles | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/health` | Public | Application health check and environment |
+| `GET` | `/api/v1/health/ready` | Public | Read-only readiness check (`database`, `scheduler`, `automation_runner`: `starting\|healthy\|degraded\|stale\|stopped`) |
 | `GET` | `/api/v1/` | Public | Versioned API metadata |
 
 ### Authentication (`/api/v1/auth`)
@@ -233,7 +235,17 @@ Organization-scoped endpoints require both authentication (`Authorization: Beare
 | `POST` | `/api/v1/auth/verify-email` | Public | Verify email token |
 | `POST` | `/api/v1/auth/login` | Public | Authenticate with email/password and issue JWT |
 | `POST` | `/api/v1/auth/google` | Public | Authenticate with Google ID token and issue JWT |
+| `POST` | `/api/v1/auth/forgot-password` | Public | Issue single-use hashed password reset email without revealing account existence |
+| `POST` | `/api/v1/auth/reset-password` | Public | Reset password atomically and revoke prior JWTs via `token_version` |
 | `GET` | `/api/v1/auth/me` | Authenticated | Return the currently signed-in user |
+
+### Specialized AI Agents (`/api/v1/agents`)
+| Method | Path | Auth / Roles | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/agents/lead` | `owner`, `admin`, `manager` | Advisory lead qualification by org-owned `lead_id` (notes excluded) or bounded enquiry text |
+| `POST` | `/api/v1/agents/project` | `owner`, `admin`, `manager`, `staff` | Read-only project & task health analysis |
+| `POST` | `/api/v1/agents/finance` | `owner`, `admin`, `manager` | Read-only multi-currency financial analysis (required date range) |
+| `POST` | `/api/v1/agents/operations` | `owner`, `admin`, `manager` | Read-only operational workload & execution backlog analysis |
 
 ### Organizations, Team & Invitations
 | Method | Path | Auth / Roles | Description |
@@ -307,17 +319,20 @@ Organization-scoped endpoints require both authentication (`Authorization: Beare
 | `POST` | `/api/v1/automations/{workflow_id}/activate` | `owner`, `admin`, `manager` | Activate a workflow |
 | `POST` | `/api/v1/automations/{workflow_id}/deactivate` | `owner`, `admin`, `manager` | Deactivate a workflow |
 | `POST` | `/api/v1/automations/executions` | `owner`, `admin`, `manager` | Create an execution (policy-evaluated server-side) |
+| `GET` | `/api/v1/automations/executions/summary` | `owner`, `admin`, `manager`, `staff` | Aggregate execution counts, retries, stale running, and exhausted failed attempts |
 | `GET` | `/api/v1/automations/executions` | `owner`, `admin`, `manager`, `staff` | List executions (filter by `workflow_id`, `status`) |
 | `GET` | `/api/v1/automations/executions/{execution_id}` | `owner`, `admin`, `manager`, `staff` | Get execution details |
 | `GET` | `/api/v1/automations/executions/{execution_id}/logs` | `owner`, `admin`, `manager`, `staff` | List paginated execution audit logs |
 | `POST` | `/api/v1/automations/executions/{execution_id}/approve` | `owner`, `admin`, `manager` | Approve execution (blocks self-approval; moves to `pending`) |
 | `POST` | `/api/v1/automations/executions/{execution_id}/reject` | `owner`, `admin`, `manager` | Reject execution with required reason (moves to `cancelled`) |
+| `POST` | `/api/v1/automations/executions/{execution_id}/cancel` | `owner`, `admin`, `manager` | Cancel an eligible unstarted `pending` or `awaiting_approval` execution |
+| `POST` | `/api/v1/automations/executions/{execution_id}/retry` | `owner`, `admin`, `manager` | Manually retry an eligible `failed` execution (resets attempts; clears prior approval and returns approval-required runs to `awaiting_approval`) |
 
 ### Analytics & AI Insights
 | Method | Path | Auth / Roles | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/analytics` | `owner`, `admin`, `manager`, `staff` | Return period `financial`, `leads`, `projects`, and `tasks` metrics (`start_date`, `end_date`) |
-| `GET` | `/api/v1/analytics/insights` | `owner`, `admin`, `manager`, `staff` | Return `analytics` + on-demand Google Gemini `AgentAnalysisResponse` briefing |
+| `GET` | `/api/v1/analytics` | `owner`, `admin`, `manager`, `staff` | Return period `financial`, `leads`, `projects`, and `tasks` metrics (`start_date`, `end_date`; max `366` inclusive calendar days, UTC half-open timestamp filtering) |
+| `GET` | `/api/v1/analytics/insights` | `owner`, `admin`, `manager`, `staff` | Return `analytics` + on-demand Google Gemini `AgentAnalysisResponse` briefing (max `366` days; upstream provider errors mapped to `429`/`504`/`503`/`502`) |
 
 ---
 
@@ -336,7 +351,7 @@ Organization-scoped endpoints require both authentication (`Authorization: Beare
   - **Self-approval is blocked** (`403 Forbidden`); requesters may still reject/cancel their own pending request.
   - Every approval and rejection writes an immutable `AutomationExecutionLog` entry (`step_name="approval"` / `"rejection"` with reviewer ID and trimmed reason).
 
-> **Important Distinction:** Approving a high-risk execution currently transitions its status from `awaiting_approval` to `pending` and records the audit log. It does **not** automatically run the workflow action because a background execution runner is not yet implemented.
+> **Execution & Retry Behavior:** Scheduled workflows are dispatched every `60s` and queued `pending` executions are processed by the background runner every `15s` (`app/core/scheduler.py`, `app/services/automation_runner_service.py`) using PostgreSQL `FOR UPDATE SKIP LOCKED` claiming, immutable `action_snapshot` payloads, exponential retry backoff, and `180s` stale-lock recovery. Approving a high-risk execution transitions it from `awaiting_approval` to `pending` for the runner; SMTP notification delivery is opt-in and disabled by default (`AUTOMATION_NOTIFICATIONS_ENABLED=false`). Manual retry on a `failed` execution resets `attempt_count` to `0`, and for approval-required executions clears `approved_by`/`approved_at` and returns status to `awaiting_approval` so it cannot run without fresh approval.
 
 ---
 
@@ -345,21 +360,29 @@ Organization-scoped endpoints require both authentication (`Authorization: Beare
 ### Commands
 
 ```powershell
-# Backend tests (from repository root with .venv active)
+# Backend unit tests (from repository root with .venv active; SQLite in-memory)
 pytest
 
 # Backend targeted examples
 pytest tests/test_automation_executions_api.py tests/test_automation_execution_service.py -q
 pytest tests/test_analytics_api.py tests/test_agents.py tests/test_lead_qualification_graph.py -q
 
+# Live PostgreSQL integration tests (skipped automatically when TEST_DATABASE_URL is unset)
+# Safety: tests refuse to run unless TEST_DATABASE_URL targets a dedicated DB named uvpilot_test_db.
+# Never point TEST_DATABASE_URL at the development database (uvpilot_db).
+# PowerShell example (replace placeholders locally; never commit credentials):
+#   $env:TEST_DATABASE_URL = "postgresql+psycopg://<user>:<password>@localhost:5433/uvpilot_test_db"
+#   pytest tests/integration/ -q
+
 # Backend linting & formatting checks
-ruff check .
-black --check .
+ruff check app tests
+black --check app tests
 
 # Frontend checks (from frontend/)
 cd frontend
 npm run typecheck
 npm run lint
+node --test src/lib/__tests__/*.test.mjs
 npm run build
 ```
 
@@ -367,7 +390,9 @@ npm run build
 - **Auth, Organizations & Team:** `test_auth_api.py`, `test_auth_service.py`, `test_email_service.py`, `test_organizations.py`, `test_organization_invitations.py`, `test_team_api.py`
 - **CRM & Projects/Tasks:** `test_crm_api.py`, `test_project_task_api.py`
 - **Finance:** `test_invoice_api.py`, `test_invoice_service.py`, `test_expense_api.py`, `test_expense_service.py`, `test_payment_api.py`, `test_payment_service.py`
-- **Automations & Approvals:** `test_automations_api.py`, `test_automation_workflow_service.py`, `test_automation_executions_api.py`, `test_automation_execution_service.py`, `test_automation_policy_service.py`, `test_automation_trigger.py`, `test_scheduled_trigger_service.py`, `test_scheduler.py`
+- **Automations & Approvals:** `test_automations_api.py`, `test_automation_workflow_service.py`, `test_automation_action_schema.py`, `test_automation_executions_api.py`, `test_automation_execution_model.py`, `test_automation_execution_service.py`, `test_automation_executors.py`, `test_automation_policy_service.py`, `test_automation_runner_service.py`, `test_automation_e2e_lifecycle.py`, `test_automation_trigger.py`, `test_scheduled_trigger_service.py`, `test_scheduler.py`
+- **PostgreSQL Integration (opt-in via `TEST_DATABASE_URL`):** `tests/integration/test_automation_runner_postgres.py` (concurrent claim, bounded >20 stale-lock recovery, cancel/claim, double-retry, approve/cancel races, shutdown release, ownership loss) and `tests/integration/test_event_dispatch_postgres.py` (concurrent duplicate event dispatch, org isolation, distinct events, caller-owned rollback). Both refuse any DB other than `uvpilot_test_db` and skip when `TEST_DATABASE_URL` is unset.
+- **Frontend Unit & Security Tests:** `frontend/src/lib/__tests__/automation-helpers.test.mjs`, `frontend/src/lib/__tests__/notification-config.test.mjs`, `frontend/src/lib/__tests__/bff-security.test.mjs` (CSRF/origin enforcement, body bounds, proxy allowlist/path sanitization, query forwarding, `HttpOnly` cookie flags, logout/401 cookie clearing, and process-local in-memory rate-limit thresholds/expiry/capacity fail-closed behavior)
 - **Analytics & AI (mocked Gemini):** `test_analytics_api.py`, `test_analytics_service.py`, `test_business_insights_service.py`, `test_agents.py`, `test_ai_service.py`, `test_lead_qualification_graph.py`
 
 *Note: Full-suite totals and code coverage percentages are intentionally omitted here because no full-suite coverage run is executed by this README update. All AI/agent/graph tests mock Gemini responses.*
@@ -375,9 +400,27 @@ npm run build
 ---
 
 <a id="setup"></a>
-## `> STAGE 10 // INSTALLATION & LOCAL DEVELOPMENT`
+## `> STAGE 10 // INSTALLATION, DEPLOYMENT & OPERATIONS`
 
-### Prerequisites
+*(For containerized deployment, migrations, health/readiness checks, troubleshooting, and PostgreSQL backup/restore commands, see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).)*
+
+### Containerized Quick Start (Docker Compose)
+
+Ensure `.env` contains valid values for all required variables listed in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) (including `PUBLIC_APP_ORIGIN` matching your browser origin), then:
+
+```powershell
+# Builds backend + frontend, starts PostgreSQL, runs Alembic migrations once, and starts services
+docker compose up -d --build
+docker compose ps
+docker compose logs -f backend frontend
+
+# Stop without deleting persistent database data
+docker compose down
+```
+
+> **Production Notes:** Use HTTPS (required for `Secure` cookies in production), keep FastAPI and both Redis instances private behind the Next.js BFF and reverse proxy, supply URL-safe Redis passwords (`REDIS_RATE_LIMIT_PASSWORD`, `REDIS_AI_CACHE_PASSWORD`), keep `backend` at **1 replica** (in-process APScheduler/runner), keep `AUTOMATION_NOTIFICATIONS_ENABLED=false` unless SMTP delivery is intentionally enabled, and configure real off-host S3-compatible backup credentials before relying on automated backups. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for full details.
+
+### Local Development Prerequisites
 - Python `3.11+`
 - Node.js LTS & npm
 - Docker Desktop (for local PostgreSQL 17)
@@ -405,10 +448,11 @@ Edit `.env` with local values (never commit `.env`):
 - `SECRET_KEY`: cryptographically strong random string
 - `GEMINI_API_KEY`: your Google Gemini API key
 - `GEMINI_MODEL`: e.g. `gemini-3.5-flash-lite`
+- Optional LLM bounds: `GEMINI_TIMEOUT_SECONDS` (default `30`, max `300`), `GEMINI_MAX_RETRIES` (default `2`, range `0–5`), `GEMINI_MAX_OUTPUT_TOKENS` (default `2048`, range `128–8192`)
 - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`: required by `docker-compose.yml`
 - `DATABASE_URL`: note that `docker-compose.yml` maps host port **`5433`** → container **`5432`**, so point local `DATABASE_URL` to `localhost:5433` when using the provided Compose file
 - `FRONTEND_URL`: local frontend origin (e.g. `http://localhost:3000`)
-- Optional: `GOOGLE_CLIENT_ID` (for Google sign-in), `SMTP_*` (for verification/invitation emails), `INVITATION_EXPIRE_HOURS` (default `72`)
+- Optional: `GOOGLE_CLIENT_ID` (for Google sign-in), `SMTP_*` (for verification/invitation/notification emails), `INVITATION_EXPIRE_HOURS` (default `72`), `AUTOMATION_NOTIFICATIONS_ENABLED` (default `false`; opt-in SMTP delivery for automation `send_notification` actions)
 
 ### 3. Start PostgreSQL (Docker Compose)
 
@@ -451,17 +495,22 @@ npm run dev
 
 | Status | Area | Exact Current State |
 | :--- | :--- | :--- |
-| `PLANNED` | **Background Execution Runner** | No worker consumes `pending` automation executions yet. Approving a high-risk execution records the decision and sets `status="pending"` without running the action. |
-| `FOUNDATION` | **Scheduled Execution Persistence** | `dispatch_due_scheduled_workflows` in `app/services/scheduled_trigger_service.py` calls `db.flush()` and `db.refresh(execution)` without calling `db.commit()`. When `app/core/scheduler.py` closes its session in `finally`, scheduled dispatches are not committed to PostgreSQL. |
-| `FOUNDATION` | **Event Dispatcher Integration** | `dispatch_business_event` is implemented and schema-validated, but is not yet called by CRM, Projects/Tasks, or Finance write services. |
-| `PARTIAL` | **4 Unexposed AI Agents** | `Lead`, `Project`, `Finance`, and `Operations` agents exist only as Python foundations (`app/agents/`). No HTTP routers or DB context builders exist yet. |
-| `FOUNDATION` | **Lead Qualification LangGraph** | `app/graph/lead_qualification_graph.py` runs standalone with static handler recommendations and is not invoked by CRM API endpoints. |
-| `PARTIAL` | **AI Error Mapping & Limits** | `GET /api/v1/analytics/insights` only catches `ValueError` → `422`; upstream Gemini/network errors propagate as `500`. No date-range length cap, timeout, caching, or rate limit is applied on the FastAPI route yet. |
+| `ONLINE` | **Background Execution Runner & Heartbeat** | APScheduler runs scheduled workflow dispatch (`60s`) and automation execution runner (`15s`) with `FOR UPDATE SKIP LOCKED` claiming, `180s` stale-lock recovery, bounded recovery batches, and graceful shutdown (`30s` wait). `GET /api/v1/health/ready` reports real in-process runner states (`starting` 30s grace, `healthy`, `degraded` after 3 consecutive failures, `stale` after 90s, `stopped`) and returns HTTP `503` for `stale`/`degraded`/`stopped`. |
+| `ONLINE` | **Structured JSON Logging & Correlation IDs** | Configurable `LOG_FORMAT=text|json` (default `text` locally, `json` in Compose) with stdlib JSON formatter, allowlisted scalar fields, and pure-ASGI server-generated `X-Request-ID` headers propagated on normal responses, unhandled `500`s, and proxied BFF `/api/backend/*` responses. |
+| `ONLINE` | **Redis Rate Limiting & AI Quotas/Cache** | Isolated password-protected Redis instances (`redis_rate_limit` with `noeviction` + `appendonly yes`; `redis_ai_cache` with `allkeys-lru`). Atomic Lua rate limits on auth, invitations, and AI Insights request frequency (`20/min/user`); org/user/daily AI quotas (`10/min`, `5/min`, `50/UTC day`); `900s` org-isolated analytics-hash cache. Fails closed with HTTP `503` on protected Redis outage. Verified against disposable Redis 7 containers. |
+| `PARTIAL` | **Encrypted Off-Host PostgreSQL Backups** | One-shot Compose `backup` profile (`pg_dump -Fc` → `age` asymmetric encryption → `rclone` upload + size verification → retention excluding newly verified archive → plaintext cleanup) and disposable restore drill (`verify_backup_restore.sh`). Verified end-to-end against disposable PostgreSQL 17 + local `rclone`; **real remote S3-compatible delivery requires provisioning external storage credentials**. |
+| `PARTIAL` | **Automation Notification Delivery** | `send_notification` SMTP delivery is opt-in and disabled by default (`AUTOMATION_NOTIFICATIONS_ENABLED=false`). When enabled, retries after ambiguous SMTP timeouts carry at-least-once (possible duplicate) semantics despite deterministic `Message-ID` headers. |
+| `ONLINE` | **Event Dispatcher Integration** | All six `BusinessEvent` types (`lead.created`, `client.created`, `project.created`, `task.completed`, `invoice.created`, `payment.received`) are dispatched transactionally inside their owning business services (`commit=False`), deduplicated by `uq_automation_execution_event`. Invalid workflow configs are skipped cleanly; external SMTP side effects remain at-least-once. |
+| `ONLINE` | **5 Specialized AI Agents** | All 5 agents (`Insights`, `Lead`, `Project`, `Finance`, `Operations`) are exposed over authenticated HTTP APIs with role checks (`staff` restricted to `insights` and `project`), Redis-backed AI quotas, safe `429`/`502`/`503`/`504` error mapping, and interactive UI inside `/app/insights`. |
+| `ONLINE` | **Lead Qualification LangGraph (`qualify_lead_ai`)** | Integrated into the automation execution runner as an approval-required, advisory-only action (`medium` risk). Uses structured `status`, `source`, and `company` fields only (`lead.notes` excluded) and stops automatic retries on exhausted AI quotas (`ai_quota_exceeded`). |
+| `PARTIAL` | **AI Caching & Rate Limits** | `GET /api/v1/analytics/insights` enforces a `366`-day max range, bounded LLM timeout/retries/tokens, per-user request-frequency limit (`20/min`), org/user/daily Redis quotas (`10/min`, `5/min`, `50/day`), and `900s` org-isolated analytics-hash caching. Persisted multi-period briefing history and trend deltas are not implemented yet. |
 | `PLANNED` | **AI Run History & Trends** | Generated briefings are on-demand and non-persisted; prior-period comparisons and trend deltas are not yet calculated by the backend. |
 | `PARTIAL` | **Invitation Lifecycle** | Invitations can be created and accepted, but listing pending invitations, resending, and manual revocation endpoints are not yet exposed. |
-| `PARTIAL` | **Rate Limiting Scope** | Next.js BFF auth/proxy rate limiting uses bounded per-process memory and is not distributed across multiple server instances. |
+| `ONLINE` | **Rate Limiting Scope** | Central FastAPI distributed rate limiting uses atomic Redis Lua counters on auth, invitations, and AI Insights (failing closed with `503` if Redis is down), retaining the Next.js BFF in-memory limiter as defense in depth and optional HMAC-signed client IP propagation (`INTERNAL_PROXY_SECRET`). |
 
 ---
+
+- **Release Docs:** [CHANGELOG.md](CHANGELOG.md) · [v0.1.0-rc1 Release Notes](docs/releases/v0.1.0-rc1.md) · [Release Checklist](docs/RELEASE_CHECKLIST.md) · [Deployment Guide](docs/DEPLOYMENT.md)
 
 ## `> STAGE 12 // DEVELOPER`
 
