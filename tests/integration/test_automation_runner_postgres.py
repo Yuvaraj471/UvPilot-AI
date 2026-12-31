@@ -32,7 +32,7 @@ from app.services.automation_runner_service import (
 )
 
 EXPECTED_TEST_DB = "uvpilot_test_db"
-EXPECTED_ALEMBIC_HEAD = "8d4f2a9c1e30"
+EXPECTED_ALEMBIC_HEAD = "9a7e4b2c1d80"
 VALID_READ_CONFIG = {"action": "read_business_data"}
 
 
