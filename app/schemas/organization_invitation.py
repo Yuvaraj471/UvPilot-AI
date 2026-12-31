@@ -47,6 +47,13 @@ class OrganizationInvitationResponse(BaseModel):
     created_at: datetime
 
 
+class OrganizationInvitationListResponse(BaseModel):
+    """Represent a list of pending organization invitations."""
+
+    items: list[OrganizationInvitationResponse]
+    total: int = Field(ge=0)
+
+
 class OrganizationMemberResponse(BaseModel):
     """Represent an organization member."""
 

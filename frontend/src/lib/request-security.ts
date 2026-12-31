@@ -36,6 +36,11 @@ export const RATE_LIMIT_RULES = {
     limit: 10,
     windowMs: 15 * 60 * 1000,
   },
+  changePassword: {
+    bucket: "auth:change-password",
+    limit: 5,
+    windowMs: 15 * 60 * 1000,
+  },
 } as const satisfies Record<string, RateLimitRule>;
 
 interface RateBucketEntry {

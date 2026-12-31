@@ -161,8 +161,8 @@ export const ACCOUNT_SECURITY_CAPABILITIES: readonly AccountCapabilityItem[] = [
   {
     id: "profile_editing",
     label: "Personal profile & display name editing",
-    status: "unavailable",
-    detail: "No backend profile update endpoint is currently exposed for user accounts.",
+    status: "available",
+    detail: "Update your personal display name from Account settings.",
   },
   {
     id: "email_change",
@@ -173,8 +173,8 @@ export const ACCOUNT_SECURITY_CAPABILITIES: readonly AccountCapabilityItem[] = [
   {
     id: "in_app_password_change",
     label: "In-app password change form",
-    status: "unavailable",
-    detail: "Use the email-based password reset flow instead.",
+    status: "available",
+    detail: "Change your password using your current password; all active sessions are signed out.",
   },
   {
     id: "session_management",
@@ -199,7 +199,38 @@ export const ACCOUNT_SECURITY_CAPABILITIES: readonly AccountCapabilityItem[] = [
 export const INVITATION_CAPABILITIES = {
   create: true,
   accept: true,
-  listPending: false,
-  resend: false,
-  revoke: false,
+  listPending: true,
+  resend: true,
+  revoke: true,
 } as const;
+
+export function validateDisplayName(value: string): string | null {
+  if (value.trim().length > 120) {
+    return "Display name must be at most 120 characters.";
+  }
+  return null;
+}
+
+export function validatePasswordChange(
+  currentPassword: string,
+  newPassword: string,
+  confirmPassword: string
+): string | null {
+  if (!currentPassword) {
+    return "Please enter your current password.";
+  }
+  if (
+    newPassword.length < 8 ||
+    newPassword.length > 128 ||
+    newPassword.trim().length === 0
+  ) {
+    return "New password must be between 8 and 128 non-blank characters.";
+  }
+  if (currentPassword === newPassword) {
+    return "New password must be different from your current password.";
+  }
+  if (newPassword !== confirmPassword) {
+    return "New password and confirmation do not match.";
+  }
+  return null;
+}

@@ -9,6 +9,7 @@ import { AccountSettingsSection } from "@/components/team/account-settings-secti
 import { InviteMemberSheet } from "@/components/team/invite-member-sheet";
 import { MemberDetailSheet } from "@/components/team/member-detail-sheet";
 import { OrganizationSettingsSection } from "@/components/team/organization-settings-section";
+import { PendingInvitationsSection } from "@/components/team/pending-invitations-section";
 import { TeamDirectorySection } from "@/components/team/team-directory-section";
 import { useToast } from "@/components/ui/toast";
 import { ApiError, backendApi } from "@/lib/api-client";
@@ -19,6 +20,8 @@ import {
 } from "@/lib/settings-helpers";
 import type {
   MemberRole,
+  OrganizationInvitationListResponse,
+  OrganizationInvitationResponse,
   OrganizationResponse,
   TeamMemberListResponse,
   TeamMemberResponse,
@@ -100,8 +103,24 @@ export function TeamSettingsWorkspace({
   const [selectedMember, setSelectedMember] =
     React.useState<TeamMemberResponse | null>(null);
 
+  const [invitations, setInvitations] = React.useState<
+    OrganizationInvitationResponse[]
+  >([]);
+  const [loadingInvitations, setLoadingInvitations] = React.useState(false);
+  const [invitationsError, setInvitationsError] = React.useState<string | null>(
+    null
+  );
+  const [resendingInviteId, setResendingInviteId] = React.useState<
+    string | null
+  >(null);
+  const [revokingInviteId, setRevokingInviteId] = React.useState<string | null>(
+    null
+  );
+
   const requestIdRef = React.useRef(0);
   const abortRef = React.useRef<AbortController | null>(null);
+  const inviteRequestIdRef = React.useRef(0);
+  const inviteAbortRef = React.useRef<AbortController | null>(null);
   const prevOrgIdRef = React.useRef(organizationId);
   const prevCanAdminRef = React.useRef(canAdmin);
 
@@ -148,16 +167,134 @@ export function TeamSettingsWorkspace({
     }
   }, []);
 
+  const loadInvitations = React.useCallback(async (orgId: string) => {
+    inviteAbortRef.current?.abort();
+    const controller = new AbortController();
+    inviteAbortRef.current = controller;
+    const requestId = ++inviteRequestIdRef.current;
+
+    setInvitationsError(null);
+    setLoadingInvitations(true);
+
+    try {
+      const res = await backendApi<OrganizationInvitationListResponse>(
+        `/organizations/${orgId}/members/invitations`,
+        {
+          organizationId: orgId,
+          signal: controller.signal,
+        }
+      );
+      if (
+        controller.signal.aborted ||
+        requestId !== inviteRequestIdRef.current
+      ) {
+        return;
+      }
+      setInvitations(res.items);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (requestId !== inviteRequestIdRef.current) return;
+      setInvitations([]);
+      setInvitationsError(
+        err instanceof ApiError
+          ? err.message
+          : "Unable to load pending invitations right now."
+      );
+    } finally {
+      if (requestId === inviteRequestIdRef.current) {
+        setLoadingInvitations(false);
+      }
+    }
+  }, []);
+
+  const handleResendInvitation = React.useCallback(
+    async (invite: OrganizationInvitationResponse) => {
+      setResendingInviteId(invite.id);
+      try {
+        const updated = await backendApi<OrganizationInvitationResponse>(
+          `/organizations/${organizationId}/members/invitations/${invite.id}/resend`,
+          {
+            method: "POST",
+            organizationId,
+          }
+        );
+        setInvitations((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item))
+        );
+        toast({
+          variant: "success",
+          title: "Invitation resent",
+          description: `Sent a new link to ${updated.email}. The previous link is no longer valid.`,
+        });
+      } catch (err) {
+        toast({
+          variant: "error",
+          title: "Failed to resend invitation",
+          description:
+            err instanceof ApiError
+              ? err.message
+              : "Unable to resend this invitation right now.",
+        });
+      } finally {
+        setResendingInviteId((current) =>
+          current === invite.id ? null : current
+        );
+      }
+    },
+    [organizationId, toast]
+  );
+
+  const handleRevokeInvitation = React.useCallback(
+    async (invite: OrganizationInvitationResponse) => {
+      setRevokingInviteId(invite.id);
+      try {
+        await backendApi<OrganizationInvitationResponse>(
+          `/organizations/${organizationId}/members/invitations/${invite.id}/revoke`,
+          {
+            method: "POST",
+            organizationId,
+          }
+        );
+        setInvitations((prev) => prev.filter((item) => item.id !== invite.id));
+        toast({
+          variant: "success",
+          title: "Invitation revoked",
+          description: `Revoked the pending invitation for ${invite.email}.`,
+        });
+      } catch (err) {
+        toast({
+          variant: "error",
+          title: "Failed to revoke invitation",
+          description:
+            err instanceof ApiError
+              ? err.message
+              : "Unable to revoke this invitation right now.",
+        });
+      } finally {
+        setRevokingInviteId((current) =>
+          current === invite.id ? null : current
+        );
+      }
+    },
+    [organizationId, toast]
+  );
+
   // Reset immediately on organization change
   React.useEffect(() => {
     if (prevOrgIdRef.current !== organizationId) {
       prevOrgIdRef.current = organizationId;
       abortRef.current?.abort();
+      inviteAbortRef.current?.abort();
       requestIdRef.current += 1;
+      inviteRequestIdRef.current += 1;
       setMembers([]);
       setLoadedOrgId(null);
       setMembersError(null);
       setMembersErrorStatus(null);
+      setInvitations([]);
+      setInvitationsError(null);
+      setResendingInviteId(null);
+      setRevokingInviteId(null);
       setNotice(null);
       setInviteOpen(false);
       setSelectedMember(null);
@@ -170,6 +307,10 @@ export function TeamSettingsWorkspace({
     prevCanAdminRef.current = canAdmin;
     if (wasCanAdmin && !canAdmin) {
       setInviteOpen(false);
+      inviteAbortRef.current?.abort();
+      inviteRequestIdRef.current += 1;
+      setInvitations([]);
+      setInvitationsError(null);
     }
   }, [canAdmin]);
 
@@ -180,6 +321,14 @@ export function TeamSettingsWorkspace({
       abortRef.current?.abort();
     };
   }, [roleReady, organizationId, loadMembers]);
+
+  React.useEffect(() => {
+    if (!roleReady || !canAdmin) return;
+    void loadInvitations(organizationId);
+    return () => {
+      inviteAbortRef.current?.abort();
+    };
+  }, [roleReady, canAdmin, organizationId, loadInvitations]);
 
   if (loadingOrgs || loadingRole || switchingOrg) {
     return <PanelSkeleton lines={5} />;
@@ -296,6 +445,7 @@ export function TeamSettingsWorkspace({
           id="panel-settings-team"
           role="tabpanel"
           aria-labelledby="tab-settings-team"
+          className="space-y-6"
         >
           <TeamDirectorySection
             members={members}
@@ -306,10 +456,26 @@ export function TeamSettingsWorkspace({
             actorRole={role}
             currentUserId={user.id}
             canAdmin={canAdmin}
-            onRefresh={() => void loadMembers(organizationId)}
+            onRefresh={() => {
+              void loadMembers(organizationId);
+              if (canAdmin) void loadInvitations(organizationId);
+            }}
             onInvite={() => setInviteOpen(true)}
             onSelectMember={(member) => setSelectedMember(member)}
           />
+          {canAdmin && (
+            <PendingInvitationsSection
+              invitations={invitations}
+              loading={loadingInvitations}
+              error={invitationsError}
+              actorRole={role}
+              resendingId={resendingInviteId}
+              revokingId={revokingInviteId}
+              onRefresh={() => void loadInvitations(organizationId)}
+              onResend={handleResendInvitation}
+              onRevoke={handleRevokeInvitation}
+            />
+          )}
         </div>
       )}
 
@@ -358,6 +524,12 @@ export function TeamSettingsWorkspace({
         organizationId={organizationId}
         organizationName={organization.name}
         actorRole={role}
+        onInvited={(invite) => {
+          setInvitations((prev) => [
+            invite,
+            ...prev.filter((item) => item.id !== invite.id),
+          ]);
+        }}
       />
 
       <MemberDetailSheet

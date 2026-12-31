@@ -33,6 +33,7 @@ interface SessionContextValue {
   clearSwitchError: () => void;
   refreshOrganizations: () => Promise<void>;
   updateOrganizationInContext: (updated: OrganizationResponse) => void;
+  updateUserInContext: (updated: UserResponse) => void;
   retryRoleVerification: () => void;
   selectOrganization: (orgId: string) => Promise<void>;
   createOrganization: (payload: OrganizationCreate) => Promise<OrganizationResponse>;
@@ -54,7 +55,7 @@ export function SessionProvider({
   children,
 }: SessionProviderProps) {
   const router = useRouter();
-  const [user] = React.useState<UserResponse>(initialUser);
+  const [user, setUser] = React.useState<UserResponse>(initialUser);
   const [organizations, setOrganizations] = React.useState<OrganizationResponse[]>([]);
   const [activeOrgId, setActiveOrgId] = React.useState<string | null>(
     initialActiveOrgId
@@ -522,6 +523,7 @@ export function SessionProvider({
       clearSwitchError,
       refreshOrganizations,
       updateOrganizationInContext,
+      updateUserInContext: setUser,
       retryRoleVerification,
       selectOrganization,
       createOrganization,

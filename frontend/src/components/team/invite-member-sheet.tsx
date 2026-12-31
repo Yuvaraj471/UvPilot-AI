@@ -31,6 +31,7 @@ interface InviteMemberSheetProps {
   organizationId: string;
   organizationName: string;
   actorRole: MemberRole | null;
+  onInvited?: (invite: OrganizationInvitationResponse) => void;
 }
 
 function formatExpiry(iso: string): string {
@@ -52,6 +53,7 @@ export function InviteMemberSheet({
   organizationId,
   organizationName,
   actorRole,
+  onInvited,
 }: InviteMemberSheetProps) {
   const allowedRoles = React.useMemo(
     () => getAllowedInviteRoles(actorRole),
@@ -154,6 +156,7 @@ export function InviteMemberSheet({
       );
       if (!isStillCurrent() || !canInviteRef.current) return;
       setSentInvite(invite);
+      onInvited?.(invite);
     } catch (err) {
       if (!isStillCurrent()) return;
       if (err instanceof ApiError) {
@@ -235,7 +238,7 @@ export function InviteMemberSheet({
                   <code className="rounded bg-ivory-100 px-1 py-0.5">
                     /accept-invite
                   </code>
-                  . Listing pending invitations, resending, and revocation are not yet supported.
+                  . You can resend or revoke pending invitations from the Team tab.
                 </span>
               </div>
             </div>

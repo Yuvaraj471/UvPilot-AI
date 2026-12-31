@@ -81,7 +81,7 @@ Instead of treating AI as an unconstrained chatbot with direct write access, UvP
 
 | Stage | Module | Status | Implemented Capabilities |
 | :--- | :--- | :--- | :--- |
-| **`01`** | **Authentication & Organizations** | `ONLINE` | Registration, Argon2 password hashing, email verification + resend, password login, Google sign-in, `HttpOnly` cookie BFF session proxy, multi-tenant organizations, member invitations, profile/role/status administration, and organization switching. |
+| **`01`** | **Authentication & Organizations** | `ONLINE` | Registration, Argon2 password hashing, email verification + resend, password reset, password login, Google sign-in, `HttpOnly` cookie BFF session proxy, personal display-name editing (`PATCH /auth/me`), authenticated password change (`POST /auth/change-password` with `token_version` revocation), multi-tenant organizations, full invitation lifecycle (create, list pending, resend, revoke, accept), member profile/role/status administration, and organization switching. |
 | **`02`** | **CRM — Leads & Clients** | `ONLINE` | Full CRUD for leads and clients (with role-gated delete), search, status filtering, pagination, lead-to-client conversion (`POST /leads/{id}/convert`), and responsive desktop-table / mobile-card layouts. |
 | **`03`** | **Projects & Tasks** | `ONLINE` | Project and task CRUD, client association, member task assignment, status/priority tracking, cascading task deletion warning on project removal, URL-synced workspace tabs, and role-verification gating. |
 | **`04`** | **Finance & Invoicing** | `ONLINE` | Itemized invoice creation and draft editing, invoice issuing (`POST /invoices/{id}/send`), full/partial payment recording, expense CRUD + optional project linking + irreversible voiding, and multi-currency display (`₹` Indian grouping for `INR`) without conversion. |
@@ -450,7 +450,8 @@ Copy-Item .env.example .env
 ```
 
 Edit `.env` with local values (never commit `.env`):
-- `SECRET_KEY`: cryptographically strong random string
+- `SECRET_KEY`: cryptographically strong random string (required in `APP_ENV=production`, min 32 chars)
+- `INTERNAL_PROXY_SECRET`: shared HMAC secret between Next.js BFF and FastAPI (required in `APP_ENV=production` and Docker Compose, min 32 chars)
 - `GEMINI_API_KEY`: your Google Gemini API key
 - `GEMINI_MODEL`: e.g. `gemini-3.5-flash-lite`
 - Optional LLM bounds: `GEMINI_TIMEOUT_SECONDS` (default `30`, max `300`), `GEMINI_MAX_RETRIES` (default `2`, range `0–5`), `GEMINI_MAX_OUTPUT_TOKENS` (default `2048`, range `128–8192`)
@@ -517,7 +518,9 @@ Frontend environment notes (template: [`frontend/.env.local.example`](frontend/.
 | `ONLINE` | **Lead Qualification LangGraph (`qualify_lead_ai`)** | Integrated into the automation execution runner as an approval-required, advisory-only action (`medium` risk). Uses structured `status`, `source`, and `company` fields only (`lead.notes` excluded) and stops automatic retries on exhausted AI quotas (`ai_quota_exceeded`). |
 | `PARTIAL` | **AI Caching & Rate Limits** | `GET /api/v1/analytics/insights` enforces a `366`-day max range, bounded LLM timeout/retries/tokens, per-user request-frequency limit (`20/min`), org/user/daily Redis quotas (`10/min`, `5/min`, `50/day`), and `900s` org-isolated analytics-hash caching. Persisted multi-period briefing history and trend deltas are not implemented yet. |
 | `PLANNED` | **AI Run History & Trends** | Generated briefings are on-demand and non-persisted; prior-period comparisons and trend deltas are not yet calculated by the backend. |
-| `PARTIAL` | **Invitation Lifecycle** | Invitations can be created and accepted, but listing pending invitations, resending, and manual revocation endpoints are not yet exposed. |
+| `ONLINE` | **Invitation Lifecycle** | Full invitation lifecycle implemented: create, list pending, token-rotating resend (with conditional row-locked rollback on SMTP failure), revoke, and accept (`owner`/`admin` RBAC, `admin`-on-`admin` guard). |
+| `PARTIAL` | **Account & Security Controls** | Personal display name editing (`PATCH /api/v1/auth/me`) and authenticated password change (`POST /api/v1/auth/change-password` with JWT revocation and cookie clearing) are live. Email address change, active session listing/per-device revocation, 2FA/MFA, and self-service account deletion are intentionally not implemented. |
+| `PARTIAL` | **Single-Node Pilot Deployment** | Suitable for single-node Docker Compose pilot deployment (`backend` pinned to `1` replica for in-process APScheduler/runner). Multi-replica HA scaling requires extracting the scheduler/runner into a separate worker. |
 | `ONLINE` | **Rate Limiting Scope** | Central FastAPI distributed rate limiting uses atomic Redis Lua counters on auth, invitations, and AI Insights (failing closed with `503` if Redis is down), retaining the Next.js BFF in-memory limiter as defense in depth and optional HMAC-signed client IP propagation (`INTERNAL_PROXY_SECRET`). |
 
 ---

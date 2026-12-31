@@ -21,7 +21,7 @@ from app.services import lead_service
 from app.services.event_trigger_service import dispatch_business_event
 
 EXPECTED_TEST_DB = "uvpilot_test_db"
-EXPECTED_ALEMBIC_HEAD = "8d4f2a9c1e30"
+EXPECTED_ALEMBIC_HEAD = "9a7e4b2c1d80"
 READ_CONFIG = {"action": "read_business_data"}
 
 

@@ -11,8 +11,18 @@ export type EmploymentType = "full_time" | "part_time" | "contract" | "intern";
 export interface UserResponse {
   id: string;
   email: string;
+  display_name: string | null;
   is_email_verified: boolean;
   is_active: boolean;
+}
+
+export interface UserProfileUpdate {
+  display_name: string | null;
+}
+
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
 }
 
 export interface RegistrationResponse {
@@ -103,6 +113,11 @@ export interface OrganizationInvitationResponse {
   accepted_at: string | null;
   revoked_at: string | null;
   created_at: string;
+}
+
+export interface OrganizationInvitationListResponse {
+  items: OrganizationInvitationResponse[];
+  total: number;
 }
 
 export interface OrganizationMemberResponse {

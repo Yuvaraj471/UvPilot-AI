@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import {
-  Info,
   MailPlus,
   RefreshCw,
   Search,
@@ -124,15 +123,6 @@ export function TeamDirectorySection({
             icon={ShieldCheck}
             tone="default"
           />
-        </div>
-      )}
-
-      {canAdmin && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-ivory-300 bg-ivory-50/80 px-4 py-3 text-xs leading-relaxed text-ink-secondary">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" aria-hidden="true" />
-          <p>
-            You can send new email invitations from here. Listing pending invitations, resending, and revocation are not currently supported by the server.
-          </p>
         </div>
       )}
 

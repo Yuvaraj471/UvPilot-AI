@@ -14,7 +14,9 @@ import {
   isValidInviteEmail,
   parseSettingsTab,
   summarizeTeamMembers,
+  validateDisplayName,
   validateInvitationEmail,
+  validatePasswordChange,
 } from "../settings-helpers.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -123,10 +125,19 @@ describe("Invitation validation & capability honesty", () => {
     assert.deepEqual(INVITATION_CAPABILITIES, {
       create: true,
       accept: true,
-      listPending: false,
-      resend: false,
-      revoke: false,
+      listPending: true,
+      resend: true,
+      revoke: true,
     });
+
+    const pendingSection = readSrc(
+      "components/team/pending-invitations-section.tsx"
+    );
+    assert.match(pendingSection, /Pending Invitations/);
+    assert.match(pendingSection, /ConfirmDialog/);
+    assert.match(pendingSection, /Resend/);
+    assert.match(pendingSection, /Revoke/);
+    assert.match(pendingSection, /actorRole === "admin"/);
   });
 });
 
@@ -156,13 +167,13 @@ describe("Team directory summary stats", () => {
 });
 
 describe("Account & Security capability disclosures", () => {
-  it("marks unsupported account controls explicitly unavailable and links password reset honestly", () => {
+  it("reflects enabled profile/password controls and keeps unsupported controls honest", () => {
     const byId = new Map(ACCOUNT_SECURITY_CAPABILITIES.map((c) => [c.id, c]));
     assert.equal(byId.get("email_verification")?.status, "available");
     assert.equal(byId.get("password_reset")?.status, "available");
-    assert.equal(byId.get("profile_editing")?.status, "unavailable");
+    assert.equal(byId.get("profile_editing")?.status, "available");
+    assert.equal(byId.get("in_app_password_change")?.status, "available");
     assert.equal(byId.get("email_change")?.status, "unavailable");
-    assert.equal(byId.get("in_app_password_change")?.status, "unavailable");
     assert.equal(byId.get("session_management")?.status, "unavailable");
     assert.equal(byId.get("two_factor_auth")?.status, "unavailable");
     assert.equal(byId.get("account_deletion")?.status, "unavailable");
@@ -171,7 +182,48 @@ describe("Account & Security capability disclosures", () => {
       "components/team/account-settings-section.tsx"
     );
     assert.match(accountSection, /\/forgot-password/);
-    assert.doesNotMatch(accountSection, /<form/i);
+    assert.match(accountSection, /\/api\/auth\/me/);
+    assert.match(accountSection, /\/api\/auth\/change-password/);
+    assert.match(accountSection, /reason=password_changed/);
     assert.doesNotMatch(accountSection, /Delete account/i);
+
+    const changePwRoute = readSrc("app/api/auth/change-password/route.ts");
+    assert.match(changePwRoute, /enforceSameOrigin/);
+    assert.match(changePwRoute, /enforceRateLimit/);
+    assert.match(changePwRoute, /clearAuthCookies/);
+
+    const meRoute = readSrc("app/api/auth/me/route.ts");
+    assert.match(meRoute, /export async function PATCH/);
+    assert.match(meRoute, /enforceSameOrigin/);
+  });
+
+  it("validates display name and password change inputs strictly", () => {
+    assert.equal(validateDisplayName("Aarav Mehta"), null);
+    assert.equal(validateDisplayName("   "), null);
+    assert.equal(
+      validateDisplayName("a".repeat(121)),
+      "Display name must be at most 120 characters."
+    );
+
+    assert.equal(
+      validatePasswordChange("", "NewStrong123!", "NewStrong123!"),
+      "Please enter your current password."
+    );
+    assert.equal(
+      validatePasswordChange("OldPass123!", "short", "short"),
+      "New password must be between 8 and 128 non-blank characters."
+    );
+    assert.equal(
+      validatePasswordChange("OldPass123!", "OldPass123!", "OldPass123!"),
+      "New password must be different from your current password."
+    );
+    assert.equal(
+      validatePasswordChange("OldPass123!", "NewStrong123!", "Mismatch123!"),
+      "New password and confirmation do not match."
+    );
+    assert.equal(
+      validatePasswordChange("OldPass123!", "NewStrong123!", "NewStrong123!"),
+      null
+    );
   });
 });
