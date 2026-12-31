@@ -415,3 +415,204 @@ def test_resend_verification_sends_new_token(client, monkeypatch):
 
     assert old_token_response.status_code == 400
     assert new_token_response.status_code == 200
+
+
+def test_patch_me_updates_and_clears_display_name(client, monkeypatch):
+    _, verification_token = register_user_and_capture_token(
+        client,
+        monkeypatch,
+        "profile-user@example.com",
+    )
+    assert (
+        client.post("/api/v1/auth/verify-email", json={"token": verification_token}).status_code
+        == 200
+    )
+
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "profile-user@example.com", "password": "StrongPass123!"},
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Unauthenticated PATCH /auth/me rejected
+    assert client.patch("/api/v1/auth/me", json={"display_name": "Anon"}).status_code == 401
+
+    # Trims whitespace and returns updated UserResponse
+    update_res = client.patch(
+        "/api/v1/auth/me",
+        headers=headers,
+        json={"display_name": "  Aarav Mehta  "},
+    )
+    assert update_res.status_code == 200
+    assert update_res.json()["display_name"] == "Aarav Mehta"
+    assert "password_hash" not in update_res.json()
+
+    # Rejects privileged/extra fields
+    extra_res = client.patch(
+        "/api/v1/auth/me",
+        headers=headers,
+        json={"display_name": "Aarav", "is_active": False},
+    )
+    assert extra_res.status_code == 422
+
+    # Rejects >120 chars
+    long_res = client.patch(
+        "/api/v1/auth/me",
+        headers=headers,
+        json={"display_name": "x" * 121},
+    )
+    assert long_res.status_code == 422
+
+    # Blank string clears display_name to None
+    clear_res = client.patch(
+        "/api/v1/auth/me",
+        headers=headers,
+        json={"display_name": "   "},
+    )
+    assert clear_res.status_code == 200
+    assert clear_res.json()["display_name"] is None
+
+
+def test_change_password_revokes_existing_tokens_and_validates_rules(client, monkeypatch):
+    _, verification_token = register_user_and_capture_token(
+        client,
+        monkeypatch,
+        "pw-change@example.com",
+    )
+    assert (
+        client.post("/api/v1/auth/verify-email", json={"token": verification_token}).status_code
+        == 200
+    )
+
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "pw-change@example.com", "password": "StrongPass123!"},
+    )
+    old_token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {old_token}"}
+
+    # Unauthenticated rejected
+    assert (
+        client.post(
+            "/api/v1/auth/change-password",
+            json={"current_password": "StrongPass123!", "new_password": "NewStrongPass456!"},
+        ).status_code
+        == 401
+    )
+
+    # Wrong current password rejected; old token remains valid
+    wrong_res = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": "WrongPass123!", "new_password": "NewStrongPass456!"},
+    )
+    assert wrong_res.status_code == 400
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+
+    # Same password rejected
+    same_res = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": "StrongPass123!", "new_password": "StrongPass123!"},
+    )
+    assert same_res.status_code == 400
+
+    # Short/blank new password rejected
+    assert (
+        client.post(
+            "/api/v1/auth/change-password",
+            headers=headers,
+            json={"current_password": "StrongPass123!", "new_password": "        "},
+        ).status_code
+        == 422
+    )
+
+    # Valid password change succeeds and revokes old JWT
+    ok_res = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": "StrongPass123!", "new_password": "NewStrongPass456!"},
+    )
+    assert ok_res.status_code == 200
+
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "pw-change@example.com", "password": "StrongPass123!"},
+        ).status_code
+        == 401
+    )
+    new_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "pw-change@example.com", "password": "NewStrongPass456!"},
+    )
+    assert new_login.status_code == 200
+
+
+def test_change_password_rejects_google_only_account(client, monkeypatch):
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "test-google-client-id")
+    monkeypatch.setattr(
+        "app.services.auth_service.verify_google_id_token",
+        lambda token: {"google_sub": "google-sub-pw-test", "email": "google-pw@example.com"},
+    )
+    google_login = client.post("/api/v1/auth/google", json={"id_token": "fake-google-token"})
+    assert google_login.status_code == 200
+    headers = {"Authorization": f"Bearer {google_login.json()['access_token']}"}
+
+    res = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": "AnyPassword1!", "new_password": "NewStrongPass456!"},
+    )
+    assert res.status_code == 400
+    assert "Google" in res.json()["detail"]
+
+
+def test_display_name_migration_upgrade_and_downgrade(tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from sqlalchemy import create_engine, inspect, text
+
+    repo_root = Path(__file__).resolve().parents[1]
+    migration_path = repo_root / "migrations" / "versions" / "9a7e4b2c1d80_add_user_display_name.py"
+    spec = importlib.util.spec_from_file_location("m9a7e4b2c1d80", migration_path)
+    assert spec and spec.loader
+    migration_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration_mod)
+
+    assert migration_mod.revision == "9a7e4b2c1d80"
+    assert migration_mod.down_revision == "8d4f2a9c1e30"
+
+    db_path = tmp_path / "migration_test.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE users ("
+                "id CHAR(32) PRIMARY KEY, "
+                "email VARCHAR(255) NOT NULL UNIQUE"
+                ")"
+            )
+        )
+        ctx = MigrationContext.configure(conn)
+        with Operations.context(ctx):
+            migration_mod.op = Operations(ctx)
+            migration_mod.upgrade()
+
+    cols_after_up = {c["name"] for c in inspect(engine).get_columns("users")}
+    assert "display_name" in cols_after_up
+
+    with engine.begin() as conn:
+        ctx = MigrationContext.configure(conn)
+        with Operations.context(ctx):
+            migration_mod.op = Operations(ctx)
+            migration_mod.downgrade()
+
+    cols_after_down = {c["name"] for c in inspect(engine).get_columns("users")}
+    assert "display_name" not in cols_after_down
+    engine.dispose()

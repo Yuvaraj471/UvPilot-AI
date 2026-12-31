@@ -55,6 +55,7 @@ RATE_LIMIT_RULES: dict[str, RateLimitRule] = {
     ),
     "forgot_password": RateLimitRule(bucket="auth:forgot-password", limit=5, window_seconds=900),
     "reset_password": RateLimitRule(bucket="auth:reset-password", limit=10, window_seconds=900),
+    "change_password": RateLimitRule(bucket="auth:change-password", limit=5, window_seconds=900),
     "invitations": RateLimitRule(bucket="invitations", limit=10, window_seconds=300),
     "ai_insights_requests": RateLimitRule(
         bucket="ai:insights:requests",

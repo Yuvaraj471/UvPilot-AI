@@ -12,10 +12,11 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.jwt import decode_access_token
 from app.core.logging import get_logger
-from app.core.rate_limit import rate_limit_auth
+from app.core.rate_limit import rate_limit_auth, rate_limit_user
 from app.models.email_verification_token import EmailVerificationToken
 from app.models.user import User
 from app.schemas.auth import (
+    ChangePasswordRequest,
     EmailVerificationRequest,
     ForgotPasswordRequest,
     GoogleSignInRequest,
@@ -24,13 +25,16 @@ from app.schemas.auth import (
     ResetPasswordRequest,
     TokenResponse,
     UserLogin,
+    UserProfileUpdate,
     UserRegister,
     UserResponse,
 )
 from app.services.auth_service import (
     authenticate_google_user,
     authenticate_user,
+    change_user_password,
     register_user,
+    update_user_profile,
 )
 from app.services.email_service import send_password_reset_email, send_verification_email
 from app.services.email_verification_service import (
@@ -326,3 +330,49 @@ def get_me(
     """Return the currently authenticated user's profile."""
 
     return current_user
+
+
+@router.patch(
+    "/me",
+    response_model=UserResponse,
+)
+def update_me(
+    profile_data: UserProfileUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Update the currently authenticated user's display name."""
+
+    return update_user_profile(
+        db,
+        current_user,
+        display_name=profile_data.display_name,
+    )
+
+
+@router.post(
+    "/change-password",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limit_user("change_password"))],
+)
+def change_password(
+    request: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Change the authenticated user's password and revoke all existing JWTs."""
+
+    try:
+        change_user_password(
+            db,
+            current_user.id,
+            request.current_password,
+            request.new_password,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return {"message": "Password changed successfully. Please sign in again."}

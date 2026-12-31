@@ -151,8 +151,8 @@ def create_app(*, app_env: str | None = None) -> FastAPI:
 
     application.include_router(v1_router, prefix=settings.API_V1_PREFIX)
     application.include_router(organizations_router, prefix=settings.API_V1_PREFIX)
-    application.include_router(team_router, prefix=settings.API_V1_PREFIX)
     application.include_router(organization_members_router, prefix=settings.API_V1_PREFIX)
+    application.include_router(team_router, prefix=settings.API_V1_PREFIX)
     application.include_router(invitation_acceptance_router, prefix=settings.API_V1_PREFIX)
     application.include_router(invoices_router, prefix=settings.API_V1_PREFIX)
     application.include_router(expenses_router, prefix=settings.API_V1_PREFIX)

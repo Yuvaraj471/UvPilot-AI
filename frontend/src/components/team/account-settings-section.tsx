@@ -2,19 +2,30 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   Building2,
   CheckCircle2,
   Copy,
   KeyRound,
+  Loader2,
+  Save,
   ShieldCheck,
   UserCircle2,
 } from "lucide-react";
+import { useSession } from "@/components/app/session-context";
 import { RoleBadge } from "@/components/app/state-blocks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { ACCOUNT_SECURITY_CAPABILITIES } from "@/lib/settings-helpers";
+import { ApiError, apiRequest } from "@/lib/api-client";
+import {
+  ACCOUNT_SECURITY_CAPABILITIES,
+  validateDisplayName,
+  validatePasswordChange,
+} from "@/lib/settings-helpers";
 import type {
   MemberRole,
   OrganizationResponse,
@@ -32,7 +43,26 @@ export function AccountSettingsSection({
   organization,
   role,
 }: AccountSettingsSectionProps) {
+  const router = useRouter();
+  const { updateUserInContext } = useSession();
   const { toast } = useToast();
+
+  const [displayName, setDisplayName] = React.useState(user.display_name ?? "");
+  const [savingProfile, setSavingProfile] = React.useState(false);
+  const [profileError, setProfileError] = React.useState<string | null>(null);
+
+  const [currentPassword, setCurrentPassword] = React.useState("");
+  const [newPassword, setNewPassword] = React.useState("");
+  const [confirmPassword, setConfirmPassword] = React.useState("");
+  const [changingPassword, setChangingPassword] = React.useState(false);
+  const [passwordError, setPasswordError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    setDisplayName(user.display_name ?? "");
+  }, [user.display_name]);
+
+  const normalizedSavedName = user.display_name ?? "";
+  const isProfileDirty = displayName.trim() !== normalizedSavedName;
 
   async function handleCopy(label: string, value: string) {
     try {
@@ -51,37 +81,117 @@ export function AccountSettingsSection({
     }
   }
 
+  async function handleSaveProfile(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setProfileError(null);
+
+    const validationError = validateDisplayName(displayName);
+    if (validationError) {
+      setProfileError(validationError);
+      return;
+    }
+
+    const trimmed = displayName.trim();
+    const payload = { display_name: trimmed.length > 0 ? trimmed : null };
+
+    setSavingProfile(true);
+    try {
+      const res = await apiRequest<{ user: UserResponse }>("/api/auth/me", {
+        method: "PATCH",
+        body: payload,
+      });
+      updateUserInContext(res.user);
+      setDisplayName(res.user.display_name ?? "");
+      toast({
+        variant: "success",
+        title: "Profile updated",
+        description: res.user.display_name
+          ? `Display name saved as ${res.user.display_name}.`
+          : "Display name cleared.",
+      });
+    } catch (err) {
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : "Unable to update your display name right now.";
+      setProfileError(message);
+      toast({
+        variant: "error",
+        title: "Profile update failed",
+        description: message,
+      });
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function handleChangePassword(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPasswordError(null);
+
+    const validationError = validatePasswordChange(
+      currentPassword,
+      newPassword,
+      confirmPassword
+    );
+    if (validationError) {
+      setPasswordError(validationError);
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      await apiRequest<{ message: string }>("/api/auth/change-password", {
+        method: "POST",
+        body: {
+          current_password: currentPassword,
+          new_password: newPassword,
+        },
+        skipUnauthorizedRedirect: true,
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      toast({
+        variant: "success",
+        title: "Password updated",
+        description: "All sessions were signed out. Please sign in again.",
+      });
+      router.replace("/login?reason=password_changed");
+      router.refresh();
+    } catch (err) {
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : "Unable to change your password right now.";
+      setPasswordError(message);
+    } finally {
+      setChangingPassword(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
-      {/* Read-only Account Profile */}
+      {/* Account Profile */}
       <section
         aria-labelledby="account-profile-heading"
         className="space-y-5 rounded-xl border border-ivory-200 bg-white p-4 sm:p-6"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2
-                id="account-profile-heading"
-                className="inline-flex items-center gap-2 text-base font-semibold text-navy-900"
-              >
-                <UserCircle2
-                  aria-hidden="true"
-                  className="h-4.5 w-4.5 text-ink-muted"
-                />
-                Account profile
-              </h2>
-              <Badge variant="default" className="text-[10.5px] font-medium">
-                Read-only
-              </Badge>
-            </div>
+            <h2
+              id="account-profile-heading"
+              className="inline-flex items-center gap-2 text-base font-semibold text-navy-900"
+            >
+              <UserCircle2
+                aria-hidden="true"
+                className="h-4.5 w-4.5 text-ink-muted"
+              />
+              Account profile
+            </h2>
             <p className="mt-0.5 text-xs text-ink-muted">
-              Returned directly from the authenticated{" "}
-              <code className="rounded bg-ivory-100 px-1 py-0.5 font-mono text-[11px]">
-                GET /api/v1/auth/me
-              </code>{" "}
-              endpoint. Personal profile editing is not currently supported by
-              the backend API.
+              Manage your personal display name and review your verified account
+              identity.
             </p>
           </div>
 
@@ -100,6 +210,59 @@ export function AccountSettingsSection({
             </Badge>
           </div>
         </div>
+
+        <form
+          onSubmit={handleSaveProfile}
+          noValidate
+          className="space-y-3 border-t border-ivory-100 pt-4"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+            <div>
+              <label
+                htmlFor="account-display-name"
+                className="block text-xs font-medium text-navy-900"
+              >
+                Display name
+              </label>
+              <Input
+                id="account-display-name"
+                type="text"
+                maxLength={120}
+                value={displayName}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  if (profileError) setProfileError(null);
+                }}
+                placeholder="Enter your name (optional)"
+                disabled={savingProfile}
+                className="mt-1.5 h-11 sm:h-9"
+              />
+            </div>
+
+            <Button
+              type="submit"
+              size="sm"
+              disabled={savingProfile || !isProfileDirty}
+              className="h-11 w-full sm:h-9 sm:w-auto"
+            >
+              {savingProfile ? (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              Save name
+            </Button>
+          </div>
+
+          {profileError && (
+            <p role="alert" className="text-xs font-medium text-status-crimson">
+              {profileError}
+            </p>
+          )}
+        </form>
 
         <dl className="grid grid-cols-1 gap-4 border-t border-ivory-100 pt-4 text-xs sm:grid-cols-2">
           <div className="space-y-1">
@@ -173,9 +336,8 @@ export function AccountSettingsSection({
             </h2>
             <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-ink-muted">
               Session cookies are stored as HttpOnly server-managed cookies and
-              are never exposed to browser scripts. Resetting your password
-              through email verification immediately revokes previously issued
-              tokens.
+              are never exposed to browser scripts. Changing or resetting your
+              password immediately revokes previously issued tokens.
             </p>
           </div>
 
@@ -191,6 +353,119 @@ export function AccountSettingsSection({
             </Link>
           </Button>
         </div>
+
+        <form
+          onSubmit={handleChangePassword}
+          noValidate
+          className="space-y-4 border-t border-ivory-100 pt-4"
+        >
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              Change password
+            </h3>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              Requires your current password (8–128 characters for your new
+              password). You will be signed out to re-authenticate.
+            </p>
+          </div>
+
+          {passwordError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-status-crimson/25 bg-status-crimson-soft p-3 text-xs text-status-crimson"
+            >
+              <AlertCircle
+                aria-hidden="true"
+                className="mt-0.5 h-4 w-4 shrink-0"
+              />
+              <span>{passwordError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label
+                htmlFor="account-current-password"
+                className="block text-xs font-medium text-navy-900"
+              >
+                Current password
+              </label>
+              <Input
+                id="account-current-password"
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => {
+                  setCurrentPassword(e.target.value);
+                  if (passwordError) setPasswordError(null);
+                }}
+                disabled={changingPassword}
+                className="mt-1.5 h-11 sm:h-9"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="account-new-password"
+                className="block text-xs font-medium text-navy-900"
+              >
+                New password
+              </label>
+              <Input
+                id="account-new-password"
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => {
+                  setNewPassword(e.target.value);
+                  if (passwordError) setPasswordError(null);
+                }}
+                disabled={changingPassword}
+                className="mt-1.5 h-11 sm:h-9"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="account-confirm-password"
+                className="block text-xs font-medium text-navy-900"
+              >
+                Confirm new password
+              </label>
+              <Input
+                id="account-confirm-password"
+                type="password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  if (passwordError) setPasswordError(null);
+                }}
+                disabled={changingPassword}
+                className="mt-1.5 h-11 sm:h-9"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <Button
+              type="submit"
+              size="sm"
+              disabled={changingPassword}
+              className="h-11 w-full sm:h-9 sm:w-auto"
+            >
+              {changingPassword ? (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+              ) : (
+                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              Update password
+            </Button>
+          </div>
+        </form>
 
         <div className="border-t border-ivory-100 pt-4">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">

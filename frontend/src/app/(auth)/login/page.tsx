@@ -117,6 +117,19 @@ function LoginForm() {
         </div>
       )}
 
+      {reason === "password_changed" && !error && (
+        <div
+          role="status"
+          className="mb-4 flex items-start gap-2.5 rounded-lg border border-status-sage/25 bg-status-sage-soft/75 p-3 text-xs text-navy-900"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-status-sage" />
+          <span>
+            Your password was updated and existing sessions were signed out.
+            Please sign in with your new password.
+          </span>
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"

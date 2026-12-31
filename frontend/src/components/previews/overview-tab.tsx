@@ -86,8 +86,8 @@ export function OverviewTab() {
             </div>
           </div>
 
-          <div className="h-[220px] w-full sm:h-[240px]">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[220px] min-w-0 w-full sm:h-[240px]">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <AreaChart
                 data={MONTHLY_CASH_SERIES}
                 margin={{ top: 6, right: 8, left: 4, bottom: 0 }}
@@ -124,18 +124,21 @@ export function OverviewTab() {
                     color: "#FBF8F3",
                     fontSize: "12px",
                   }}
-                  formatter={(value) => {
+                  itemStyle={{ color: "#FBF8F3" }}
+                  labelStyle={{ color: "#DCD2C0", marginBottom: "4px" }}
+                  formatter={(value, name) => {
+                    const seriesLabel = typeof name === "string" ? name : "";
                     if (typeof value === "number" && Number.isFinite(value)) {
-                      return [formatINR(value), ""];
+                      return [formatINR(value), seriesLabel];
                     }
                     if (typeof value === "string" && value.trim() !== "") {
                       const parsed = Number(value);
                       if (Number.isFinite(parsed)) {
-                        return [formatINR(parsed), ""];
+                        return [formatINR(parsed), seriesLabel];
                       }
-                      return [value, ""];
+                      return [value, seriesLabel];
                     }
-                    return ["—", ""];
+                    return ["—", seriesLabel];
                   }}
                 />
                 <Area
@@ -145,6 +148,7 @@ export function OverviewTab() {
                   stroke="#102038"
                   strokeWidth={2}
                   fill="url(#uvNavyFill)"
+                  isAnimationActive={false}
                 />
                 <Area
                   type="monotone"
@@ -153,6 +157,7 @@ export function OverviewTab() {
                   stroke="#C85A17"
                   strokeWidth={2}
                   fill="url(#uvOrangeFill)"
+                  isAnimationActive={false}
                 />
               </AreaChart>
             </ResponsiveContainer>

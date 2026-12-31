@@ -37,8 +37,45 @@ class UserResponse(BaseModel):
 
     id: UUID
     email: EmailStr
+    display_name: str | None = None
     is_email_verified: bool
     is_active: bool
+
+
+class UserProfileUpdate(BaseModel):
+    """Validate self-service user profile updates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str | None = Field(default=None, max_length=120)
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_display_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            return None
+        if len(normalized) > 120:
+            raise ValueError("Display name must be at most 120 characters.")
+        return normalized
+
+
+class ChangePasswordRequest(BaseModel):
+    """Validate an authenticated password change submission."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("New password cannot be blank.")
+        return value
 
 
 class RegistrationResponse(BaseModel):
