@@ -167,9 +167,9 @@ export function HeroConsolePreview() {
                 </span>
               </p>
             </div>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-accent-orange-border bg-white px-2 py-0.5 font-mono text-[10px] font-medium text-accent-orange">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-accent-orange-border bg-white px-2 py-0.5 text-[10.5px] font-medium text-accent-orange">
               <Clock className="h-3 w-3" />
-              awaiting_approval
+              Awaiting approval
             </span>
           </div>
         </div>

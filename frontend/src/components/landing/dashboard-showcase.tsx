@@ -68,9 +68,9 @@ export function DashboardShowcase() {
           </div>
 
           <p className="max-w-sm text-sm leading-relaxed text-ink-secondary">
-            Switch between all six workspace views below. Overview, CRM, and Insights Agent
-            are live inside the signed-in app; Projects, Finance, and Automations are
-            backend-API ready. All figures shown here are INR sample data.
+            Switch between all six workspace views below. Overview, CRM, Projects,
+            Finance, Automations, and AI Insights are available in the signed-in app.
+            All figures shown here are realistic INR sample data.
           </p>
         </Reveal>
 

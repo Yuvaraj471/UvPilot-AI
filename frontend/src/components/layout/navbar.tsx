@@ -71,19 +71,20 @@ export function Navbar() {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-3 md:flex">
-          <Button variant="ghost" size="sm" asChild className="h-9 px-3.5 text-[13px]">
-            <Link href="/login">Sign in</Link>
-          </Button>
-          <Button variant="default" size="sm" asChild className="h-9 px-4 text-[13px]">
-            <Link href="#workspace">
-              Explore Product Tour
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </Button>
-        </div>
+        <div className="flex items-center gap-2">
+          <div className="hidden items-center gap-3 md:flex">
+            <Button variant="ghost" size="sm" asChild className="h-9 px-3.5 text-[13px]">
+              <Link href="/login">Sign in</Link>
+            </Button>
+            <Button variant="default" size="sm" asChild className="h-9 px-4 text-[13px]">
+              <Link href="#workspace">
+                Explore Product Tour
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </Button>
+          </div>
 
-        <div className="md:hidden">
+          <div className="lg:hidden">
           <Sheet>
             <SheetTrigger asChild>
               <button
@@ -161,6 +162,7 @@ export function Navbar() {
               </div>
             </SheetContent>
           </Sheet>
+          </div>
         </div>
       </div>
     </header>

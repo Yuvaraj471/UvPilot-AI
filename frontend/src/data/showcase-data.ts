@@ -137,24 +137,24 @@ export const BUSINESS_PROBLEMS = [
     solution:
       "Track active projects, assigned owners, and overdue tasks together before delays affect delivery.",
     module: "Projects & Tasks",
-    availability: "api" as const,
-    availabilityLabel: "Backend API ready",
+    availability: "live" as const,
+    availabilityLabel: "Live in app",
   },
   {
     problem: "Unclear cash-flow status",
     solution:
       "Review invoiced revenue, collected payments, expenses, and pending balances in one ledger (INR default for Indian organizations).",
     module: "Invoices, Expenses & Payments",
-    availability: "api" as const,
-    availabilityLabel: "Backend API ready",
+    availability: "live" as const,
+    availabilityLabel: "Live in app",
   },
   {
     problem: "Uncontrolled automation risk",
     solution:
       "Automate routine read checks while holding external notifications behind server-side human approval rules.",
     module: "Automations & Approvals",
-    availability: "api" as const,
-    availabilityLabel: "Backend API ready",
+    availability: "live" as const,
+    availabilityLabel: "Live in app",
   },
 ];
 
@@ -443,86 +443,86 @@ export const SPECIALIZED_AGENTS: AgentProfile[] = [
   {
     id: "lead",
     name: "Lead Agent",
-    availability: "backend_only",
-    availabilityLabel: "Backend module only",
+    availability: "api_connected",
+    availabilityLabel: "API connected",
     responsibility:
-      "Reads incoming customer enquiries and classifies purchase urgency as hot, warm, or cold.",
-    dataUsed: "Enquiry text passed to the lead qualification chain.",
+      "Classifies customer enquiries as hot, warm, or cold using structured lead context.",
+    dataUsed: "Structured status, source, and company fields (free-text notes excluded).",
     helpsWith: [
       "Prioritizing time-sensitive buyer requests",
       "Explaining why an enquiry fits a priority level",
       "Suggesting practical next follow-up steps",
     ],
     limitations:
-      "Not yet exposed via a dedicated CRM HTTP endpoint. Does not send replies, change lead records, or quote pricing.",
+      "Read-only advisor for owner, admin, and manager roles. Never sends replies, edits leads, or quotes pricing.",
     sampleNote: "Flags urgent ₹2,50,000 multi-store order for same-day manager follow-up.",
   },
   {
     id: "project",
     name: "Project Agent",
-    availability: "backend_only",
-    availabilityLabel: "Backend module only",
+    availability: "api_connected",
+    availabilityLabel: "API connected",
     responsibility:
-      "Reviews project status, upcoming deadlines, and overdue tasks to surface delivery risks.",
-    dataUsed: "Supplied project progress, due dates, task statuses, and notes.",
+      "Reviews project progress, deadlines, and overdue tasks to surface delivery risks.",
+    dataUsed: "Project progress, due dates, task statuses, and priorities.",
     helpsWith: [
       "Spotting delayed milestones early",
       "Highlighting overdue task clusters",
       "Recommending practical delivery adjustments",
     ],
     limitations:
-      "Not yet exposed via a dedicated HTTP endpoint. Does not invent missing tasks, reassign staff, or edit schedules.",
+      "Read-only advisor across all roles. Does not reassign staff, edit tasks, or change schedules.",
     sampleNote: "Highlights 3 overdue fixture tasks holding up the Koramangala rollout.",
   },
   {
     id: "finance",
     name: "Finance Agent",
-    availability: "backend_only",
-    availabilityLabel: "Backend module only",
+    availability: "api_connected",
+    availabilityLabel: "API connected",
     responsibility:
-      "Analyzes revenue, payment status, overdue invoices, expenses, and budget utilization.",
-    dataUsed: "Supplied financial summaries, invoices, expenses, and payments.",
+      "Analyzes revenue, payment status, overdue invoices, and expenses by currency.",
+    dataUsed: "Date-bounded financial totals, invoices, expenses, and payments.",
     helpsWith: [
       "Surfacing overdue receivables and cash-flow risk",
       "Reviewing spending patterns across expense categories",
-      "Highlighting potential cost-saving checks",
+      "Highlighting practical cost-control checks",
     ],
     limitations:
-      "Not yet exposed via a dedicated HTTP endpoint. Never assumes currencies, fabricates numbers, or executes transactions.",
+      "Read-only advisor for owner, admin, and manager roles. Never converts currencies or executes transactions.",
     sampleNote: "Notes ₹2,17,000 outstanding across two overdue wholesale invoices.",
   },
   {
     id: "operations",
     name: "Operations Agent",
-    availability: "backend_only",
-    availabilityLabel: "Backend module only",
+    availability: "api_connected",
+    availabilityLabel: "API connected",
     responsibility:
       "Evaluates team workload, pending activities, and bottlenecks across daily operations.",
-    dataUsed: "Supplied task distribution, delayed queues, and workflow context.",
+    dataUsed: "Task distribution, delayed queues, and workflow execution backlog.",
     helpsWith: [
       "Identifying uneven task distribution",
       "Flagging stalled operational queues",
       "Suggesting practical workflow improvements",
     ],
     limitations:
-      "Not yet exposed via a dedicated HTTP endpoint. Does not modify employee records or make unsupported performance judgments.",
+      "Read-only advisor for owner, admin, and manager roles. Does not alter employee records or trigger jobs.",
     sampleNote: "Flags concentrated fulfillment tasks ahead of weekly dispatch cutoffs.",
   },
   {
     id: "insights",
     name: "Insights Agent",
     availability: "api_connected",
-    availabilityLabel: "API connected",
+    availabilityLabel: "Featured · Live API",
     responsibility:
       "Synthesizes calculated analytics across finance, leads, projects, and tasks into clear briefings.",
-    dataUsed: "Verified analytics totals from BusinessAnalyticsResponse.",
+    dataUsed: "Aggregate analytics totals for your selected date range.",
     helpsWith: [
       "Summarizing overall business performance in plain language",
       "Connecting revenue, expense, and conversion trends",
       "Returning structured findings with a confidence score",
     ],
     limitations:
-      "Connected via GET /api/v1/analytics/insights in the app dashboard. Treats context strictly as data and never modifies records.",
+      "On-demand executive briefing via GET /api/v1/analytics/insights. Read-only and never modifies records.",
     sampleNote: "Connects ₹5,36,000 net cash flow with receivable follow-up priorities.",
   },
 ];
@@ -557,7 +557,14 @@ export const ROLE_PERMISSIONS = [
     staff: false,
   },
   {
-    capability: "Delete CRM/project records & invite members",
+    capability: "Delete CRM and project records",
+    owner: true,
+    admin: true,
+    manager: false,
+    staff: false,
+  },
+  {
+    capability: "Invite organization members",
     owner: true,
     admin: true,
     manager: false,

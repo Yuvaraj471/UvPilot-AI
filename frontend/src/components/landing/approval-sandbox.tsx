@@ -29,6 +29,13 @@ interface AuditEntry {
   timestamp: string;
 }
 
+const STATUS_LABELS: Record<SimStatus, string> = {
+  awaiting_approval: "Awaiting approval",
+  pending: "Approved (pending)",
+  cancelled: "Cancelled",
+  auto_approved: "Auto-approved",
+};
+
 const ACTION_POLICY = {
   read_business_data: {
     title: "Read business data",
@@ -197,10 +204,9 @@ export function ApprovalSandbox() {
               <em className="italic text-navy-800">Consequential ones wait</em>.
             </h2>
             <p className="mt-4 text-[15px] leading-relaxed text-ink-secondary">
-              The backend automation engine checks every workflow action against
-              server-side approval rules — never trusting risk flags sent from the browser.
-              Frontend approval screens are planned next; test the policy logic below in
-              simulation mode.
+              Every workflow action is checked against server-side approval rules — never
+              trusting risk flags sent from the browser. Signed-in teams manage live
+              queues in Approvals; test the policy logic below in simulation mode.
             </p>
 
             <div className="mt-6 space-y-3">
@@ -211,7 +217,7 @@ export function ApprovalSandbox() {
                 },
                 {
                   title: "Paused for high-risk notifications",
-                  body: "send_notification stops in awaiting_approval until reviewed.",
+                  body: "send_notification stops in Awaiting approval until reviewed.",
                 },
                 {
                   title: "No self-approvals & required reasons",
@@ -373,9 +379,9 @@ export function ApprovalSandbox() {
                                 ? "sage"
                                 : "crimson"
                           }
-                          className="mt-1.5 font-mono text-[11px]"
+                          className="mt-1.5 text-[11px]"
                         >
-                          {status}
+                          {STATUS_LABELS[status]}
                         </Badge>
                       </div>
                     </div>
@@ -459,7 +465,7 @@ export function ApprovalSandbox() {
                   <div className="flex items-center justify-between border-b border-ivory-50/10 pb-2.5">
                     <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-ivory-100/80">
                       <History className="h-3.5 w-3.5 text-accent-orange-bright" />
-                      Preview Execution Log
+                      Demo Activity Log (Simulated)
                     </span>
                     <span className="font-mono text-[10px] text-ivory-100/45">
                       {logs.length} {logs.length === 1 ? "entry" : "entries"}
