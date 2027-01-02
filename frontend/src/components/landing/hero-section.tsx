@@ -48,10 +48,10 @@ export function HeroSection() {
               transition={{ duration: 0.55, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
               className="mt-5 max-w-[46ch] text-[15px] leading-[1.68] text-ink-secondary sm:text-[16px]"
             >
-              UvPilot-AI unites CRM, business analytics, and team access controls with a
-              FastAPI backend for projects, finance, and policy-gated automations.
-              Read-only AI insights are live via API, while four additional analysts await
-              HTTP endpoints.
+              Bring customer relationships, business insights, and operational activity
+              into one organized workspace. Keep your team aligned, understand your
+              business performance, and ensure important actions remain under human
+              control.
             </motion.p>
 
             <motion.div

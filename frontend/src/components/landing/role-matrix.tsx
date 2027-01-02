@@ -18,7 +18,7 @@ const TRUST_PILLARS = [
   {
     icon: ShieldCheck,
     title: "Transparent AI Guardrails",
-    body: "All five backend agent prompts forbid record edits. Insights Agent is live via API; the other four await HTTP wiring.",
+    body: "All five specialized AI agents are live over role-gated APIs, strictly read-only, and cannot alter business records.",
   },
 ];
 
@@ -67,8 +67,30 @@ export function RoleMatrix() {
           })}
         </div>
 
+        {/* Permission Legend */}
+        <div className="mt-8 flex flex-wrap items-center gap-4 text-xs text-ink-secondary">
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-status-sage-soft text-status-sage"
+              aria-hidden="true"
+            >
+              <Check className="h-3 w-3" />
+            </span>
+            Allowed
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-ivory-100 text-ivory-300"
+              aria-hidden="true"
+            >
+              <Minus className="h-3 w-3" />
+            </span>
+            Not allowed
+          </span>
+        </div>
+
         {/* Desktop & Tablet Role Matrix */}
-        <Reveal delay={0.06} className="mt-10 hidden overflow-x-auto rounded-2xl border border-ivory-200 bg-white sm:block">
+        <Reveal delay={0.06} className="mt-3 hidden overflow-x-auto rounded-2xl border border-ivory-200 bg-white sm:block">
           <table className="w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-ivory-200 bg-ivory-50/90">

@@ -57,10 +57,10 @@ export function FinanceTab() {
               <h4 className="text-sm font-semibold text-navy-900">
                 Invoiced vs. Collected (INR)
               </h4>
-              <Badge variant="navySoft" className="py-0 text-[10px]">Backend API ready</Badge>
+              <Badge variant="sage" className="py-0 text-[10px]">Live in app</Badge>
             </div>
             <p className="mt-0.5 text-xs text-ink-muted">
-              Sample monthly breakdown · authenticated Finance UI planned next
+              Sample monthly breakdown · multi-currency INR ledger in the signed-in workspace
             </p>
           </div>
           <div className="flex items-center gap-3 text-[11px] text-ink-muted">

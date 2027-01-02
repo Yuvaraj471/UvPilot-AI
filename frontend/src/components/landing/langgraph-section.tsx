@@ -47,51 +47,71 @@ export function LangGraphSection() {
               <em className="italic text-[#f7b185]">clear boundaries</em>.
             </h2>
             <p className="mt-3 text-[15px] leading-relaxed text-ivory-100/74">
-              Five specialized analyst prompts exist in the backend. Today, only the{" "}
-              <strong className="font-medium text-ivory-50">Insights Agent</strong> is
-              exposed via an HTTP API; the other four remain backend modules without
-              dedicated HTTP endpoints yet. None can edit records or execute transactions.
+              Five specialized read-only analysts are exposed over authenticated HTTP APIs
+              with role checks and usage quotas. The{" "}
+              <strong className="font-medium text-ivory-50">Insights Agent</strong> powers
+              executive briefings on the dashboard, while all five agents are available
+              on-demand inside the signed-in workspace. None can edit records or execute
+              transactions.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="darkSubtle" className="py-1">
               <Lock className="h-3 w-3 text-accent-orange-bright" />
-              1 API connected · 4 backend-only
+              5 API connected · Role-gated
             </Badge>
             <Badge variant="darkSubtle" className="py-1">
               <ShieldCheck className="h-3 w-3 text-[#6ec29e]" />
-              Read-only prompts
+              Read-only advisory
             </Badge>
           </div>
         </Reveal>
 
         {/* Five Specialized Agent Cards (Desktop & Tablet) */}
-        <div className="mt-10 hidden gap-4 sm:grid sm:grid-cols-2 lg:grid-cols-3">
-          {SPECIALIZED_AGENTS.map((agent, idx) => (
+        <div className="mt-10 hidden gap-4 sm:grid sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
+          {SPECIALIZED_AGENTS.map((agent, idx) => {
+            const isFeatured = agent.id === "insights";
+            return (
             <Reveal
               key={agent.id}
               delay={idx * 0.04}
-              className={idx === 4 ? "sm:col-span-2 lg:col-span-1" : undefined}
+              className={idx === 4 ? "sm:col-span-2 lg:col-span-2" : undefined}
             >
-              <article className="flex h-full min-w-0 flex-col justify-between rounded-2xl border border-ivory-50/12 bg-navy-900/75 p-5">
+              <article
+                className={cn(
+                  "flex h-full min-w-0 flex-col justify-between rounded-2xl border p-5 sm:p-6",
+                  isFeatured
+                    ? "border-[#6ec29e]/40 bg-gradient-to-b from-navy-900/95 to-navy-950/95 shadow-[0_0_0_1px_rgba(110,194,158,0.12)]"
+                    : "border-ivory-50/12 bg-navy-900/75"
+                )}
+              >
                 <div>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-ivory-50/12 bg-navy-950 text-accent-orange-bright">
-                        <Bot className="h-4 w-4" />
+                      <div
+                        className={cn(
+                          "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-navy-950",
+                          isFeatured
+                            ? "border-[#6ec29e]/35 text-[#8fd9b8]"
+                            : "border-ivory-50/12 text-accent-orange-bright"
+                        )}
+                      >
+                        {isFeatured ? (
+                          <Sparkles className="h-4 w-4" />
+                        ) : (
+                          <Bot className="h-4 w-4" />
+                        )}
                       </div>
                       <h3 className="text-[15px] font-semibold text-ivory-50">
                         {agent.name}
                       </h3>
                     </div>
                     <Badge
-                      variant={
-                        agent.availability === "api_connected" ? "orangeDark" : "darkSubtle"
-                      }
+                      variant={isFeatured ? "orangeDark" : "darkSubtle"}
                       className={cn(
                         "py-0.5 text-[10px]",
-                        agent.availability === "api_connected" &&
+                        isFeatured &&
                           "border-[#6ec29e]/35 bg-[#1f6e52]/25 text-[#8fd9b8]"
                       )}
                     >
@@ -99,25 +119,32 @@ export function LangGraphSection() {
                     </Badge>
                   </div>
 
-                  <p className="mt-3.5 text-xs leading-relaxed text-ivory-100/86">
+                  <p className="mt-3.5 text-[13px] leading-relaxed text-ivory-100/86">
                     {agent.responsibility}
                   </p>
 
                   <div className="mt-4 border-t border-ivory-50/10 pt-3">
-                    <p className="font-mono text-[10px] tracking-[0.08em] text-ivory-100/50 uppercase">
+                    <p className="font-mono text-[10px] tracking-[0.08em] text-ivory-100/55 uppercase">
                       Works with
                     </p>
-                    <p className="mt-1 text-xs text-ivory-100/75">{agent.dataUsed}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-ivory-100/75">
+                      {agent.dataUsed}
+                    </p>
                   </div>
 
                   <div className="mt-3.5">
-                    <p className="font-mono text-[10px] tracking-[0.08em] text-ivory-100/50 uppercase">
+                    <p className="font-mono text-[10px] tracking-[0.08em] text-ivory-100/55 uppercase">
                       Helps you accomplish
                     </p>
-                    <ul className="mt-1.5 space-y-1 text-xs text-ivory-100/80">
+                    <ul className="mt-1.5 space-y-1.5 text-xs text-ivory-100/82">
                       {agent.helpsWith.map((item) => (
                         <li key={item} className="flex items-start gap-2">
-                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent-orange-bright" />
+                          <span
+                            className={cn(
+                              "mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full",
+                              isFeatured ? "bg-[#6ec29e]" : "bg-accent-orange-bright"
+                            )}
+                          />
                           <span>{item}</span>
                         </li>
                       ))}
@@ -125,17 +152,18 @@ export function LangGraphSection() {
                   </div>
                 </div>
 
-                <div className="mt-4 rounded-xl border border-ivory-50/10 bg-navy-950/75 p-3">
+                <div className="mt-5 rounded-xl border border-ivory-50/10 bg-navy-950/75 p-3">
                   <p className="font-mono text-[9.5px] tracking-[0.08em] text-[#f7b185] uppercase">
-                    Limitation
+                    Boundary
                   </p>
-                  <p className="mt-1 text-[11px] leading-relaxed text-ivory-100/72">
+                  <p className="mt-1 text-[11px] leading-relaxed text-ivory-100/74">
                     {agent.limitations}
                   </p>
                 </div>
               </article>
             </Reveal>
-          ))}
+            );
+          })}
         </div>
 
         {/* Five Agents Accordion (Mobile) */}
@@ -210,14 +238,13 @@ export function LangGraphSection() {
                   Step-by-step lead triage, without black-box guessing
                 </h3>
                 <p className="mt-2 text-xs leading-relaxed text-ivory-100/75 sm:text-sm">
-                  In the backend graph (
-                  <code className="break-all font-mono text-[11px] text-ivory-50/90">
-                    lead_qualification_graph.py
-                  </code>
-                  ), LangGraph follows a fixed three-step path: read the enquiry, classify
-                  urgency (Hot, Warm, or Cold), and route it to a matching recommendation.{" "}
+                  The workflow follows a fixed three-step path: read the enquiry, classify
+                  urgency (Hot, Warm, or Cold), and suggest a matching next step. Inside
+                  the signed-in app it runs as an approval-gated, advisory-only automation
+                  action (<code className="font-mono text-[11px] text-ivory-50/90">qualify_lead_ai</code>)
+                  that excludes free-text lead notes.{" "}
                   <strong className="font-medium text-ivory-50">
-                    This workflow is not yet exposed via a CRM HTTP endpoint.
+                    The preview below is simulated and not connected to live CRM records.
                   </strong>
                 </p>
               </div>
