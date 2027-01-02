@@ -70,14 +70,14 @@ This guide provides a concise, reproducible walkthrough of **UvPilot-AI** using 
 
 ---
 
-## Genuine Screenshot Capture Checklist
+## Captured Portfolio Screenshots
 
-Before publishing screenshots to a portfolio site or committing them under `docs/images/`, capture real screens from a running instance with synthetic demo data:
+Genuine screenshots captured from a running local instance populated with isolated synthetic QA data are stored under `docs/images/qa/`:
 
-- [ ] `/app` — Overview Dashboard (desktop `1440×900` + mobile `390×844`)
-- [ ] `/app/crm` — Leads & Clients directory
-- [ ] `/app/projects` — Projects & Tasks workspace
-- [ ] `/app/finance` — Invoices, Payments & Expenses
-- [ ] `/app/automations` & `/app/approvals` — Workflow detail & human-approval drawer
-- [ ] `/app/insights?tab=agents` — 5 Specialized AI Agents runner
-- [ ] `/app/settings/team` — Pending invitations & Account Settings
+- [x] `/app` — [Overview Dashboard (desktop `1440×900`)](images/qa/01-dashboard.png) & [Mobile (`390×844`)](images/qa/12-dashboard-mobile.png)
+- [x] `/app/crm` — [Leads](images/qa/02-crm-leads.png) & [Clients](images/qa/03-crm-clients.png)
+- [x] `/app/projects` — [Projects & Tasks workspace](images/qa/04-projects-tasks.png)
+- [x] `/app/finance` — [Finance overview](images/qa/05-finance-overview.png) & [Draft invoices](images/qa/06-draft-invoices.png)
+- [x] `/app/automations` & `/app/approvals` — [Workflows](images/qa/07-automations.png) & [Approvals queue](images/qa/08-approvals.png)
+- [x] `/app/insights` — [AI Insights & 5 Specialized Agents](images/qa/09-ai-insights.png)
+- [x] `/app/settings/team` — [Pending invitations](images/qa/10-team-settings.png) & [Account Settings](images/qa/11-account-settings.png)

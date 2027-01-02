@@ -783,7 +783,16 @@ export function ApprovalsWorkspace({
         <p>
           Approving an execution moves its status to{" "}
           <code className="rounded bg-ivory-100 px-1 py-0.5">pending</code>{" "}
-          only — it does not automatically run the workflow yet because the background execution runner is not implemented. This approvals queue currently covers automation executions only.
+          so the background execution runner can pick it up and run it. Check{" "}
+          <strong className="font-medium text-navy-900">
+            Automations → Executions
+          </strong>{" "}
+          for live runner readiness, execution logs, and retry status. Outbound
+          SMTP notifications stay disabled by default (
+          <code className="rounded bg-ivory-100 px-1 py-0.5">
+            AUTOMATION_NOTIFICATIONS_ENABLED=false
+          </code>
+          ), and this approvals queue covers automation executions only.
         </p>
       </div>
 

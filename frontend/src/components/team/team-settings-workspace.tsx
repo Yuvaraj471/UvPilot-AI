@@ -398,7 +398,7 @@ export function TeamSettingsWorkspace({
       {/* Tab Bar */}
       <div
         role="tablist"
-        aria-label="Team, organization, and account settings"
+        aria-label="Workspace settings"
         className="grid w-full grid-cols-3 gap-1 rounded-xl border border-ivory-200 bg-ivory-100 p-1 sm:inline-flex sm:w-auto"
       >
         {(

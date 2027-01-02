@@ -178,8 +178,8 @@ export function AttentionPanel({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="truncate text-ink-secondary">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[11px]">
+                  <span className="min-w-0 leading-snug text-ink-secondary">
                     {item.detail}
                   </span>
                   <span

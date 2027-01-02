@@ -321,9 +321,14 @@ export function AgentsDirectorySection({
             Related AI &amp; Event Workflow Foundations
           </h2>
           <p className="mt-0.5 text-xs text-ink-muted">
-            Additional backend modules separate from the five specialized
-            agents. Business events are wired into core services; the LangGraph
-            workflow remains standalone.
+            Additional backend modules separate from the five read-only
+            specialized agents. Both business-event triggers and the
+            policy-gated LangGraph workflow (
+            <code className="rounded bg-ivory-100 px-1 py-0.5 font-mono text-[11px] text-navy-900">
+              qualify_lead_ai
+            </code>
+            ) are registered in the automation runner; actions requiring
+            approval always pause for human review before executing.
           </p>
         </div>
 

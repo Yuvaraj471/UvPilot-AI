@@ -12,11 +12,11 @@
  ╚═════╝   ╚═══╝  ╚═╝     ╚═╝╚══════╝ ╚═════╝    ╚═╝        ╚═╝  ╚═╝╚═╝
 ```
 
-<h3><code>YUVARAJ.EXE // UVPILOT-AI [BUILD v0.1.0]</code></h3>
+<h3><code>YUVARAJ.EXE // UVPILOT-AI [v1.0 PILOT RELEASE]</code></h3>
 
 <p>
   <strong>AI-POWERED BUSINESS OPERATIONS MANAGEMENT PLATFORM</strong><br/>
-  <code>STATUS: ACTIVE DEVELOPMENT &nbsp;|&nbsp; API: /api/v1 &nbsp;|&nbsp; HUMAN-IN-THE-LOOP: ENFORCED</code>
+  <code>STATUS: v1.0 READY (SINGLE-NODE PILOT) &nbsp;|&nbsp; API: /api/v1 &nbsp;|&nbsp; HUMAN-IN-THE-LOOP: ENFORCED</code>
 </p>
 
 <!-- CORE STACK BADGES (ORANGE / BLACK RETRO IDENTITY) -->
@@ -63,6 +63,10 @@
 ## `> STAGE 01 // PROJECT OVERVIEW`
 
 **UvPilot-AI** is an AI-powered, multi-tenant business operations management platform built to help small businesses centralize daily operations in a single authenticated workspace.
+
+### Problem & Solution
+- **Problem:** Growing small businesses juggle fragmented spreadsheets, CRM lists, project trackers, invoice templates, and unguarded AI chat tools—creating data silos, manual handoffs, and risky automation behavior without auditability.
+- **Solution:** UvPilot-AI unifies CRM, projects, tasks, multi-currency finance, workflow automations, human approvals, and five specialized Google Gemini agents behind one role-based, organization-isolated platform with server-enforced approvals and full execution logging.
 
 Instead of treating AI as an unconstrained chatbot with direct write access, UvPilot-AI separates **deterministic business operations**, **advisory AI analysis**, and **human-approved automation controls**:
 
@@ -184,18 +188,70 @@ UvPilot-AI uses a classic, editorial SaaS visual system designed for clarity ove
 - **Typography:** `Newsreader` (serif display headings), `Plus Jakarta Sans` (UI sans), and `IBM Plex Mono` (tabular identifiers and financial figures).
 - **Guided Demo Script:** See [`docs/DEMO_WALKTHROUGH.md`](docs/DEMO_WALKTHROUGH.md) for a step-by-step portfolio walkthrough across all seven workspace areas.
 
-No screenshot image assets are currently committed to this repository. Rather than referencing broken paths or fabricated screens, here is the capture checklist for genuine portfolio screenshots:
+No real customer data, credentials, or secrets appear anywhere below. All 12 screenshots were captured directly from a running local UvPilot-AI instance populated with an isolated synthetic QA organization (`UvPilot v1.0 Synthetic QA`).
 
-| Status | Screen | Route | Capture Notes |
-| :---: | :--- | :--- | :--- |
-| `[ ]` | Business Overview Dashboard | `/app` | KPI row, financial summary chart, operations progress, compact AI Insights card, automations strip |
-| `[ ]` | CRM — Leads & Clients | `/app/crm` | Directory tabs, filters, lead conversion dialog, mobile card layout |
-| `[ ]` | Projects & Tasks | `/app/projects` | Workspace tabs, project detail view, task assignment & RBAC states |
-| `[ ]` | Finance & Invoicing | `/app/finance` | Itemized invoice creation, payment recording, expense voiding, multi-currency INR formatting |
-| `[ ]` | Workflow Automations | `/app/automations` | Workflow triggers, active toggle, execution history & log viewer |
-| `[ ]` | Approvals Queue | `/app/approvals` | Needs Review / Decision History tabs, review sheet, self-approval block |
-| `[ ]` | Business Insights | `/app/insights?tab=insights` | On-demand Gemini briefing, data disclosure, all-currencies breakdown table |
-| `[ ]` | AI Agents Directory | `/app/insights?tab=agents` | 5-agent honest status grid + Agent Detail Sheet |
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/01-dashboard.png" alt="Authenticated Overview Dashboard (1440×900)" width="100%" /><br/>
+      <strong>1. Overview Dashboard</strong> — KPIs, Recharts 3 financial summary, approvals &amp; quick actions (<code>/app</code>)
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/02-crm-leads.png" alt="CRM Leads Directory" width="100%" /><br/>
+      <strong>2. CRM — Leads</strong> — Searchable, status-filtered leads pipeline (<code>/app/crm</code>)
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/03-crm-clients.png" alt="CRM Clients Directory" width="100%" /><br/>
+      <strong>3. CRM — Clients</strong> — Active client directory &amp; linked records (<code>/app/crm?tab=clients</code>)
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/04-projects-tasks.png" alt="Projects and Tasks Workspace" width="100%" /><br/>
+      <strong>4. Projects &amp; Tasks</strong> — Deliverables, priorities, and status tracking (<code>/app/projects</code>)
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/05-finance-overview.png" alt="Finance Expenses Overview" width="100%" /><br/>
+      <strong>5. Finance Overview</strong> — Recorded INR expenses &amp; project linking (<code>/app/finance</code>)
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/06-draft-invoices.png" alt="Draft Invoices View" width="100%" /><br/>
+      <strong>6. Draft Invoices</strong> — Per-currency itemized draft invoices (<code>/app/finance</code>)
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/07-automations.png" alt="Automation Workflows and Executions" width="100%" /><br/>
+      <strong>7. Workflow Automations</strong> — Triggers, risk policies &amp; runner status (<code>/app/automations</code>)
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/08-approvals.png" alt="Approvals Queue" width="100%" /><br/>
+      <strong>8. Approvals Queue</strong> — Human-in-the-loop review &amp; self-approval block (<code>/app/approvals</code>)
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/09-ai-insights.png" alt="AI Insights and Five Specialized Agents" width="100%" /><br/>
+      <strong>9. AI Insights &amp; Agents</strong> — On-demand Gemini briefing &amp; 5 specialized agents (<code>/app/insights</code>)
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/10-team-settings.png" alt="Team Settings with Pending Invitation" width="100%" /><br/>
+      <strong>10. Team Settings</strong> — RBAC directory &amp; pending invitation lifecycle (<code>/app/settings/team</code>)
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/11-account-settings.png" alt="Account Settings" width="100%" /><br/>
+      <strong>11. Account Settings</strong> — Display name &amp; password change controls (<code>/app/settings/team?tab=account</code>)
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/qa/12-dashboard-mobile.png" alt="Responsive Mobile Dashboard (390×844)" width="100%" /><br/>
+      <strong>12. Mobile Dashboard</strong> — Responsive <code>390×844</code> layout with drawer navigation (<code>/app</code>)
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -397,7 +453,7 @@ black --check app tests
 cd frontend
 npm run typecheck
 npm run lint
-node --test src/lib/__tests__/*.test.mjs
+node --experimental-strip-types --test src/lib/__tests__/*.test.*
 npm run build
 ```
 
@@ -437,6 +493,19 @@ docker compose down
 ```
 
 > **Production Notes:** Use HTTPS (required for `Secure` cookies in production), keep FastAPI and both Redis instances private behind the Next.js BFF and reverse proxy, supply URL-safe Redis passwords (`REDIS_RATE_LIMIT_PASSWORD`, `REDIS_AI_CACHE_PASSWORD`), keep `backend` at **1 replica** (in-process APScheduler/runner), keep `AUTOMATION_NOTIFICATIONS_ENABLED=false` unless SMTP delivery is intentionally enabled, and configure real off-host S3-compatible backup credentials before relying on automated backups. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for full details.
+
+### Deployment Readiness & Outstanding Production Requirements
+
+| Area | Current State | Outstanding for Production |
+| :--- | :--- | :--- |
+| **Backend Startup** | Docker `Dockerfile` / `uvicorn app.main:app` (single replica enforced in Compose) | Provision production host/VM & process supervisor |
+| **Frontend Startup** | Next.js production build (`npm run build` / `npm run start` via `frontend/Dockerfile`) | Bind behind HTTPS reverse proxy |
+| **PostgreSQL & Migrations** | `postgres:17-alpine` + one-shot `migrate` service running `alembic upgrade head` (`9a7e4b2c1d80`) | Provision managed DB or encrypted persistent host volume |
+| **CORS / Origin Config** | `PUBLIC_APP_ORIGIN` + `FRONTEND_URL` + same-origin BFF proxy with `TRUST_PROXY_HEADERS` | Set real production HTTPS origin & trusted proxy headers |
+| **Secrets & Keys** | Template in `.env.example`; fail-closed validation for `SECRET_KEY` and `INTERNAL_PROXY_SECRET` (min 32 chars) in `APP_ENV=production` | Inject real production secrets via secret manager / host env |
+| **Health & Readiness** | `GET /api/v1/health` and `GET /api/v1/health/ready` (`database`, `scheduler`, `automation_runner`) | Wire external uptime/alerting monitor |
+| **Backups & Restore** | One-shot Compose `backup` profile (`pg_dump -Fc` → `age` → `rclone`) + `scripts/verify_backup_restore.sh` | Provision real `age` key, `rclone` off-host S3 credentials & cron timer |
+| **HTTPS / TLS** | Required for `Secure` `HttpOnly` cookies in production | Configure TLS certificate & termination (Caddy/Nginx/Cloud LB) |
 
 ### Local Development Prerequisites
 - Python `3.11+`

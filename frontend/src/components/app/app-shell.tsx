@@ -474,13 +474,18 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         <header className="sticky top-0 z-30 hidden h-14 items-center justify-between gap-4 border-b border-ivory-200 bg-white/90 px-6 backdrop-blur-md lg:flex xl:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <Breadcrumbs items={routeMeta.breadcrumbs} />
-            <span
-              aria-hidden="true"
-              className="hidden h-4 w-px bg-ivory-200 xl:inline-block"
-            />
-            <span className="hidden truncate text-xs font-medium text-ink-muted xl:inline">
-              {routeMeta.title}
-            </span>
+            {routeMeta.breadcrumbs[routeMeta.breadcrumbs.length - 1]?.label !==
+              routeMeta.title && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="hidden h-4 w-px bg-ivory-200 xl:inline-block"
+                />
+                <span className="hidden truncate text-xs font-medium text-ink-muted xl:inline">
+                  {routeMeta.title}
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-2.5">
