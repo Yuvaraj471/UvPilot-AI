@@ -51,6 +51,7 @@
   <a href="#ai-core"><code>AI CORE</code></a> ·
   <a href="#architecture"><code>ARCHITECTURE</code></a> ·
   <a href="#api-matrix"><code>API MATRIX</code></a> ·
+  <a href="docs/DEMO_WALKTHROUGH.md"><code>DEMO WALKTHROUGH</code></a> ·
   <a href="#setup"><code>SETUP</code></a>
 </p>
 
@@ -175,9 +176,15 @@ flowchart TD
 
 ---
 
-## `> STAGE 05 // MODULE SCREENSHOTS`
+## `> STAGE 05 // VISUAL IDENTITY, SCREENSHOTS & DEMO WALKTHROUGH`
 
-No screenshot image assets are currently committed to this repository. Rather than referencing broken paths or fake screens, here is the capture checklist for portfolio assets:
+UvPilot-AI uses a classic, editorial SaaS visual system designed for clarity over generic dark-mode AI dashboards:
+
+- **Palette:** Warm ivory (`#FBF8F3`), deep navy (`#102038`), burnt orange (`#C85A17`), and semantic sage, amber, and crimson status accents.
+- **Typography:** `Newsreader` (serif display headings), `Plus Jakarta Sans` (UI sans), and `IBM Plex Mono` (tabular identifiers and financial figures).
+- **Guided Demo Script:** See [`docs/DEMO_WALKTHROUGH.md`](docs/DEMO_WALKTHROUGH.md) for a step-by-step portfolio walkthrough across all seven workspace areas.
+
+No screenshot image assets are currently committed to this repository. Rather than referencing broken paths or fabricated screens, here is the capture checklist for genuine portfolio screenshots:
 
 | Status | Screen | Route | Capture Notes |
 | :---: | :--- | :--- | :--- |
@@ -202,6 +209,7 @@ All versions below are verified directly from [`pyproject.toml`](pyproject.toml)
 | **Web API** | FastAPI + Uvicorn | `fastapi>=0.115.0`, `uvicorn[standard]>=0.30.0` |
 | **Validation & Config** | Pydantic / Pydantic Settings | `pydantic>=2.9.0`, `pydantic-settings>=2.5.0` |
 | **Database** | PostgreSQL (`postgres:17-alpine`) | Host port `5433` → container `5432` via Docker Compose |
+| **Rate Limit & Cache** | Redis (`redis:7-alpine`) + `redis-py` | `redis>=5.2.0,<6.0.0` (isolated `noeviction` + `allkeys-lru` instances) |
 | **ORM & Driver** | SQLAlchemy + psycopg | `sqlalchemy>=2.0.0`, `psycopg[binary]>=3.2.0` |
 | **Migrations** | Alembic | `alembic>=1.13.0` |
 | **Auth & Crypto** | PyJWT, pwdlib (Argon2), google-auth | `PyJWT>=2.10.1`, `pwdlib[argon2]>=0.2.1`, `google-auth>=2.40.0` |
@@ -210,7 +218,7 @@ All versions below are verified directly from [`pyproject.toml`](pyproject.toml)
 | **Frontend Framework** | Next.js + React | `next@^16.5.3`, `react@^19.1.0`, `react-dom@^19.1.0` |
 | **Language (Frontend)** | TypeScript | `^5.8.3` |
 | **Styling & UI** | Tailwind CSS, Radix UI, Lucide, CVA | `tailwindcss@^4.1.4`, `lucide-react@^0.487.0`, `class-variance-authority@^0.7.1` |
-| **Charts & Motion** | Recharts, Framer Motion | `recharts@^2.15.3`, `framer-motion@^12.6.3` |
+| **Charts & Motion** | Recharts, Framer Motion | `recharts@^3.11.3`, `framer-motion@^12.6.3` |
 | **Testing & Quality** | Pytest, Ruff, Black, ESLint | `pytest>=8.0.0`, `pytest-asyncio>=0.24.0`, `httpx>=0.27.0`, `ruff>=0.6.0`, `black>=24.0.0`, `eslint@^9.25.0` |
 
 ---
@@ -239,7 +247,9 @@ Organization-scoped endpoints require both authentication (`Authorization: Beare
 | `POST` | `/api/v1/auth/google` | Public | Authenticate with Google ID token and issue JWT |
 | `POST` | `/api/v1/auth/forgot-password` | Public | Issue single-use hashed password reset email without revealing account existence |
 | `POST` | `/api/v1/auth/reset-password` | Public | Reset password atomically and revoke prior JWTs via `token_version` |
-| `GET` | `/api/v1/auth/me` | Authenticated | Return the currently signed-in user |
+| `GET` | `/api/v1/auth/me` | Authenticated | Return the currently signed-in user (including `display_name`) |
+| `PATCH` | `/api/v1/auth/me` | Authenticated | Update or clear the signed-in user's personal `display_name` (max 120 chars) |
+| `POST` | `/api/v1/auth/change-password` | Authenticated | Verify current password (Argon2), update hash, and revoke prior JWTs via `token_version` |
 
 ### Specialized AI Agents (`/api/v1/agents`)
 | Method | Path | Auth / Roles | Description |
@@ -258,6 +268,9 @@ Organization-scoped endpoints require both authentication (`Authorization: Beare
 | `PATCH` | `/api/v1/organizations/{organization_id}` | `owner`, `admin` | Update organization profile fields |
 | `DELETE` | `/api/v1/organizations/{organization_id}` | `owner` | Deactivate an organization (`204`) |
 | `POST` | `/api/v1/organizations/{organization_id}/members/invitations` | `owner`, `admin` | Invite a user by email (admins cannot invite admins) |
+| `GET` | `/api/v1/organizations/{organization_id}/members/invitations` | `owner`, `admin` | List active pending invitations (never exposes `token_hash`) |
+| `POST` | `/api/v1/organizations/{organization_id}/members/invitations/{invitation_id}/resend` | `owner`, `admin` | Rotate token, extend expiry, and resend email (row-locked conditional rollback on SMTP failure) |
+| `POST` | `/api/v1/organizations/{organization_id}/members/invitations/{invitation_id}/revoke` | `owner`, `admin` | Revoke a pending invitation (admins cannot manage admin invitations) |
 | `POST` | `/api/v1/organizations/invitations/accept` | Authenticated | Accept an organization invitation token |
 | `GET` | `/api/v1/organizations/{organization_id}/members` | Active member | List organization members |
 | `GET` | `/api/v1/organizations/{organization_id}/members/{member_id}` | Active member | Retrieve a member record |
@@ -525,7 +538,7 @@ Frontend environment notes (template: [`frontend/.env.local.example`](frontend/.
 
 ---
 
-- **Release Docs:** [CHANGELOG.md](CHANGELOG.md) · [v0.1.0-rc1 Release Notes](docs/releases/v0.1.0-rc1.md) · [Release Checklist](docs/RELEASE_CHECKLIST.md) · [Deployment Guide](docs/DEPLOYMENT.md)
+- **Release Docs:** [Demo Walkthrough](docs/DEMO_WALKTHROUGH.md) · [CHANGELOG.md](CHANGELOG.md) · [v0.1.0-rc1 Release Notes](docs/releases/v0.1.0-rc1.md) · [Release Checklist](docs/RELEASE_CHECKLIST.md) · [Deployment Guide](docs/DEPLOYMENT.md)
 
 ## `> STAGE 12 // DEVELOPER`
 
